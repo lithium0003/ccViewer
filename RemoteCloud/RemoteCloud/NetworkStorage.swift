@@ -90,6 +90,24 @@ public class NetworkStorage: RemoteStorageBase {
             self.date = Date()
         }
         func setLife(_ l: TimeInterval) { life = l }
+        
+        // one refresh at a time: concurrent calls share it instead of each refreshing
+        // (with rotating refresh tokens a parallel refresh could leave an older token saved)
+        var refreshing: Task<Bool, Never>?
+        func refreshTask(_ make: @Sendable () -> Task<Bool, Never>) -> Task<Bool, Never> {
+            if let refreshing {
+                return refreshing
+            }
+            let task = make()
+            refreshing = task
+            return task
+        }
+        func endRefresh(_ task: Task<Bool, Never>) {
+            if refreshing == task {
+                refreshing = nil
+            }
+        }
+        
         func clear() {
             access = ""
             refresh = ""
@@ -154,7 +172,7 @@ public class NetworkStorage: RemoteStorageBase {
                 throw CancellationError()
             }
             try? await Task.sleep(for: .milliseconds(Int(1000 * (callWait + Double.random(in: 0..<callWait)))))
-            return try await callWithRetry(action: action, callcount: callcount+1)
+            return try await callWithRetry(action: action, callcount: callcount+1, semaphore: semaphore, maxCall: maxCall)
         }
         guard await checkToken() else {
             await semaphore.signal()
@@ -173,7 +191,7 @@ public class NetworkStorage: RemoteStorageBase {
         }
         catch RetryError.Retry {
             try? await Task.sleep(for: .milliseconds(Int(1000 * (callWait + Double.random(in: 0..<callWait)))))
-            return try await callWithRetry(action: action, callcount: callcount+1)
+            return try await callWithRetry(action: action, callcount: callcount+1, semaphore: semaphore, maxCall: maxCall)
         }
     }
     
@@ -238,7 +256,26 @@ public class NetworkStorage: RemoteStorageBase {
             return false
         }
         else {
-            return await refreshToken()
+            let task = await tokenCache.refreshTask { Task { await self.refreshToken() } }
+            let ret = await task.value
+            await tokenCache.endRefresh(task)
+            return ret
+        }
+    }
+    
+    /// A 401 means the access token was revoked or expired early: make the next checkToken refresh it, and retry this call.
+    /// A refresh that fails (revoked refresh token) makes callWithRetry fail instead of retrying with the same token.
+    /// A 409 is an answer about the request itself (Dropbox: not found, already exists...; OneDrive: name conflict),
+    /// which would only repeat: fail at once instead of retrying it.
+    func checkResponse(_ response: URLResponse?) async throws {
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 401:
+            await tokenCache.setLife(0)
+            throw RetryError.Retry
+        case 409:
+            throw RetryError.Failed
+        default:
+            break
         }
     }
     
@@ -413,7 +450,8 @@ public class SlotStream: RemoteStream {
         }
         
         func dataAvailable(pos: ClosedRange<Int64>) -> Bool {
-            return !buffer.allSatisfy({ $0.key > pos.lowerBound || $0.key + Int64($0.value.count) < pos.upperBound })
+            // available when one buffer covers the whole range: key <= lowerBound && key + count - 1 >= upperBound
+            return !buffer.allSatisfy({ $0.key > pos.lowerBound || $0.key + Int64($0.value.count) <= pos.upperBound })
         }
 
         func disposeBuffer() {
@@ -551,7 +589,9 @@ public class SlotStream: RemoteStream {
                     break
                 }
                 try await Task.sleep(for: .milliseconds(100))
-                if start.timeIntervalSinceNow < min(-10, Double(length) * -1e-4) {
+                // Give up when the data does not come for 40 s: a 1 MiB slot at about 32 KB/s (enough for music),
+                // sharing the line with the slots read ahead. A dead line fails earlier, in the network layer.
+                if start.timeIntervalSinceNow < min(-40, Double(length) * -1e-4) {
                     print("error on timeout")
                     throw CancellationError()
                 }

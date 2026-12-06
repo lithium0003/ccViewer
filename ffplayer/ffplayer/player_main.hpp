@@ -1,19 +1,17 @@
-//
-//  player_main.h
-//  fftest
-//
-//  Created by rei8 on 2019/10/18.
-//  Copyright © 2019 lithium03. All rights reserved.
-//
+#ifndef player_main_hpp
+#define player_main_hpp
 
-#ifndef player_main_h
-#define player_main_h
+#include <inttypes.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 extern int averror_eof;
 extern int averror_exit;
 
-void *make_arg(char *name,
-               char *paletteStr,
+void *make_arg(const char *name,
+               const char *paletteStr,
                double latency,
                double partial_start,
                double start_skip,
@@ -23,9 +21,9 @@ void *make_arg(char *name,
                int arib_convert_text,
                void *object,
                int(*read_packet)(void *opaque, unsigned char *buf, int buf_size),
-               long long(*seek)(void *opaque, long long offset, int whence),
+               int64_t(*seek)(void *opaque, int64_t offset, int whence),
                void(*cancel)(void *opaque),
-               void(*draw_pict)(void *opaque, unsigned char **images, int width, int height, int *linesize, double t),
+               void(*draw_pict)(void *opaque, unsigned char **images, int width, int height, float aspect_ratio, int *linesize, double t),
                double(*set_duration)(void *opaque, double duration),
                void(*set_soundonly)(void *opaque, int value),
                int(*sound_play)(void *opaque),
@@ -51,4 +49,11 @@ int set_latency(void *arg, double latency);
 
 double load_sound(void *arg, float *buffer, int num_packets);
 
-#endif /* player_main_h */
+void *get_object(void *arg);
+void set_object(void *arg, void *ptr);
+
+#ifdef __cplusplus
+}
+#endif /* __cplusplus */
+
+#endif /* player_main_hpp */

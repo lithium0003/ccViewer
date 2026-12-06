@@ -25,6 +25,7 @@ class AVView: UIView {
         super.layoutSublayers(of: layer)
         layer.sublayers?.forEach {
             $0.frame = layer.bounds
+            $0.bounds = layer.bounds
         }
     }
 }
@@ -92,6 +93,7 @@ public struct FFPlayerUIView: View {
     @State var playPos = 0.0
     @State var seekPos = 0.0
     @State var playbackRate = 1.0
+    @State var videoAspectRatio: CGFloat = 1.0
     @State var seekChapter = 0
     @State var isSeeking = false
     @State var isChapterSeeking = false
@@ -152,35 +154,8 @@ public struct FFPlayerUIView: View {
         self._shuldDismiss = shuldDismiss
     }
 
-    public var body: some View {
+    var infoView: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            
-            if let displayLayer {
-                AVSampleBufferDisplayLayerRepresentable(displayLayer: displayLayer)
-                    .ignoresSafeArea()
-            }
-            if soundOnly {
-                if let im = mediaImage {
-                    Image(uiImage: im)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                        .ignoresSafeArea()
-                }
-                else {
-                    Image(systemName: "waveform")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 100, height: 100)
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                        .ignoresSafeArea()
-                }
-            }
-            
-            TouchTestViewRepresentable(bridge: bridge)
-
             if pipActive {
                 VStack {
                     HStack {
@@ -273,8 +248,8 @@ public struct FFPlayerUIView: View {
                             if #available(iOS 26.0, *) {
                                 Button {
                                     playbackRate += 0.1
-                                    if playbackRate > 100 {
-                                        playbackRate = 100
+                                    if playbackRate > 5 {
+                                        playbackRate = 5
                                     }
                                     bridge.touchUpdate.send(Date())
                                     OSAtomicIncrement64(&buttonCalls)
@@ -293,8 +268,8 @@ public struct FFPlayerUIView: View {
                             } else {
                                 Button {
                                     playbackRate += 0.1
-                                    if playbackRate > 100 {
-                                        playbackRate = 100
+                                    if playbackRate > 5 {
+                                        playbackRate = 5
                                     }
                                     bridge.touchUpdate.send(Date())
                                     OSAtomicIncrement64(&buttonCalls)
@@ -884,6 +859,43 @@ public struct FFPlayerUIView: View {
                 Spacer()
                     .frame(width: 100)
             }
+        }
+    }
+    
+    public var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            
+            if let displayLayer {
+                Color.clear
+                    .overlay {
+                        AVSampleBufferDisplayLayerRepresentable(displayLayer: displayLayer)
+                            .aspectRatio(videoAspectRatio, contentMode: .fit)
+                    }
+                    .ignoresSafeArea()
+            }
+            if soundOnly {
+                if let im = mediaImage {
+                    Image(uiImage: im)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        .ignoresSafeArea()
+                }
+                else {
+                    Image(systemName: "waveform")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 100, height: 100)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        .ignoresSafeArea()
+                }
+            }
+            
+            TouchTestViewRepresentable(bridge: bridge)
+
+            infoView
 
             if isLoading {
                 ProgressView()
@@ -993,6 +1005,12 @@ public struct FFPlayerUIView: View {
             bridge.initDoneSender
                 .sink { v in
                     initDone = v
+                }
+                .store(in: &cancellables)
+            
+            bridge.aspectRatioSender
+                .sink { ratio in
+                    videoAspectRatio = ratio
                 }
                 .store(in: &cancellables)
 

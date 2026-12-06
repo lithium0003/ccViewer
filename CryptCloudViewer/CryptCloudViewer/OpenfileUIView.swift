@@ -15,12 +15,13 @@ internal import UniformTypeIdentifiers
 struct OpenfileUIView: View {
     let storages: [String]
     let fileids: [String]
+    let idx: Int
     let playlist: Bool
     @Environment(\.dismiss) private var dismiss
     @State var isLoading = false
     @State var bridge: StreamBridge?
-    @State var passStorages: [String] = []
-    @State var passFileids: [String] = []
+    @State var passItems: [RemoteItem] = []
+    @State var passIdx: Int = -1
 
     @State var cancellables: Set<AnyCancellable> = []
 
@@ -32,6 +33,13 @@ struct OpenfileUIView: View {
         "m4a",
         "aac",
         "wav",
+    ]
+    
+    let mediaExt: Set<String> = [
+        // movie
+        "mp4", "mkv", "webm", "avi", "mov", "wmv", "flv", "m4v", "3gp", "ts", "m2ts",
+        // sound
+        "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "alac",
     ]
     
     public static let codeExtensions: Set<String> = [
@@ -70,6 +78,46 @@ struct OpenfileUIView: View {
     @State var loadFailed = false
     @State var shuldDismiss = false
 
+    var openIdx: Int {
+        max(idx, 0)
+    }
+
+    func prepareMedia(storage: String, fileid: String) async {
+        passItems = []
+        passIdx = -1
+        var normalPlay = !(UserDefaults.standard.bool(forKey: "FFplayer") && UserDefaults.standard.bool(forKey: "firstFFplayer"))
+        for (s,f) in zip(storages, fileids) {
+            if let item = await CloudFactory.shared.data.getData(storage: s, fileId: f)?.getItem() {
+                if normalPlay, UserDefaults.standard.bool(forKey: "MediaViewer"), defaultMediaExt.contains(item.ext.lowercased()) {
+                    if storage == s, fileid == f {
+                        passIdx = passItems.count
+                    }
+                    passItems.append(item)
+                }
+                else if UserDefaults.standard.bool(forKey: "FFplayer"), let uti = UTType(filenameExtension: item.ext), (uti.conforms(to: .movie) || uti.conforms(to: .video) || uti.conforms(to: .audio) || mediaExt.contains(item.ext.lowercased())) {
+                    normalPlay = false
+                    if storage == s, fileid == f {
+                        passIdx = passItems.count
+                    }
+                    passItems.append(item)
+                }
+            }
+        }
+        if passItems.isEmpty || (idx >= 0 && passIdx < 0) {
+            // nothing playable, or the tapped file was not included
+            passItems = []
+            passIdx = -1
+            dispType = .txt
+        }
+        else if normalPlay {
+            dispType = .media
+        }
+        else {
+            bridge = await Player.prepare(items: passItems, initPlayPos: idx < 0 ? -1 : passIdx, playlist: playlist)
+            dispType = .ffplay
+        }
+    }
+
     var body: some View {
         switch dispType {
         case .empty:
@@ -93,23 +141,17 @@ struct OpenfileUIView: View {
                     isLoading = false
                 }
                 await Task.yield()
-                if storages.count > 1 {
-                    passStorages = storages
-                    passFileids = fileids
-                    if UserDefaults.standard.bool(forKey: "FFplayer") {
-                        bridge = await Player.prepare(storages: passStorages, fileids: passFileids, playlist: playlist)
-                        dispType = .ffplay
-                    }
-                    else if UserDefaults.standard.bool(forKey: "MediaViewer") {
-                        dispType = .media
-                    }
-                    return
+                let storage = storages[openIdx]
+                let fileid = fileids[openIdx]
+                if idx < 0 {
+                    // play all: skip file type detection of the first item
+                    await prepareMedia(storage: storage, fileid: fileid)
                 }
-                if let storage = storages.first, let fileid = fileids.first, let remoteItem = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid)?.getItem() {
+                else if let remoteItem = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid)?.getItem() {
                     if remoteItem.ext.isEmpty {
                         dispType = .txt
                     }
-                    else if OpenfileUIView.codeExtensions.contains(remoteItem.ext.lowercased()) {
+                    else if OpenfileUIView.codeExtensions.contains(remoteItem.ext.lowercased()), remoteItem.size < 5 * 1024 * 1024 {
                         dispType = .txt
                     }
                     else if let uti = UTType(filenameExtension: remoteItem.ext), uti.conforms(to: .text) {
@@ -121,22 +163,17 @@ struct OpenfileUIView: View {
                     else if let uti = UTType(filenameExtension: remoteItem.ext), uti.conforms(to: .pdf), UserDefaults.standard.bool(forKey: "PDFViewer") {
                         dispType = .pdf
                     }
-                    else if UserDefaults.standard.bool(forKey: "FFplayer"), UserDefaults.standard.bool(forKey: "firstFFplayer") {
-                        passStorages.append(storage)
-                        passFileids.append(fileid)
-                        bridge = await Player.prepare(storages: passStorages, fileids: passFileids, playlist: playlist)
-                        dispType = .ffplay
-                    }
-                    else if defaultMediaExt.contains(remoteItem.ext.lowercased()), UserDefaults.standard.bool(forKey: "MediaViewer") {
-                        passStorages.append(storage)
-                        passFileids.append(fileid)
-                        dispType = .media
-                    }
-                    else if UserDefaults.standard.bool(forKey: "FFplayer"), !UserDefaults.standard.bool(forKey: "firstFFplayer") {
-                        passStorages.append(storage)
-                        passFileids.append(fileid)
-                        bridge = await Player.prepare(storages: passStorages, fileids: passFileids, playlist: playlist)
-                        dispType = .ffplay
+                    else if let uti = UTType(filenameExtension: remoteItem.ext), (uti.conforms(to: .movie) || uti.conforms(to: .video) || uti.conforms(to: .audio) || mediaExt.contains(remoteItem.ext.lowercased())) {
+                        // the tapped file itself must be playable with the current settings
+                        let useFF = UserDefaults.standard.bool(forKey: "FFplayer")
+                        let normalFirst = !(useFF && UserDefaults.standard.bool(forKey: "firstFFplayer"))
+                        let playableByOS = normalFirst && UserDefaults.standard.bool(forKey: "MediaViewer") && defaultMediaExt.contains(remoteItem.ext.lowercased())
+                        if !playableByOS && !useFF {
+                            dispType = .txt
+                        }
+                        else {
+                            await prepareMedia(storage: storage, fileid: fileid)
+                        }
                     }
                     else {
                         dispType = .txt
@@ -150,66 +187,59 @@ struct OpenfileUIView: View {
                 }
             }
         case .txt:
-            if let storage = storages.first, let fileid = fileids.first {
-                TextViewUIView(storage: storage, fileid: fileid)
-            }
+            let storage = storages[openIdx]
+            let fileid = fileids[openIdx]
+            TextViewUIView(storage: storage, fileid: fileid)
         case .binary:
-            if let storage = storages.first, let fileid = fileids.first {
-                RawTextUIView(storage: storage, fileid: fileid)
-            }
+            let storage = storages[openIdx]
+            let fileid = fileids[openIdx]
+            RawTextUIView(storage: storage, fileid: fileid)
         case .image:
-            if let storage = storages.first, let fileid = fileids.first {
-                ImageShowUIView(storage: storage, fileid: fileid)
-            }
+            let storage = storages[openIdx]
+            let fileid = fileids[openIdx]
+            ImageShowUIView(storage: storage, fileid: fileid)
         case .pdf:
-            if let storage = storages.first, let fileid = fileids.first {
-                PdfShowUIView(storage: storage, fileid: fileid)
-            }
+            let storage = storages[openIdx]
+            let fileid = fileids[openIdx]
+            PdfShowUIView(storage: storage, fileid: fileid)
         case .media:
-            MediaShowUIView(storages: passStorages, fileids: passFileids)
+            MediaShowUIView(items: passItems, initIdx: passIdx)
         case .ffplay:
-            if !loadFailed {
-                if let bridge {
-                    FFPlayerUIView(bridge: bridge, shuldDismiss: $shuldDismiss)
-                        .task {
-                            bridge.failedSender
-                                .sink { b in
-                                    loadFailed = b
-                                }
-                                .store(in: &cancellables)
-                            bridge.lockrotateSender
-                                .sink { b in
-                                    if b {
-                                        OrientationManager.lock()
-                                    }
-                                    else {
-                                        OrientationManager.unlock()
-                                    }
-                                }
-                                .store(in: &cancellables)
-                        }
-                        .onChange(of: shuldDismiss) {
-                            self.bridge = nil
-                            OrientationManager.unlock()
-                            Task {
-                                try? await Task.sleep(for: .milliseconds(50))
-                                dismiss()
+            if let bridge {
+                FFPlayerUIView(bridge: bridge, shuldDismiss: $shuldDismiss)
+                    .task {
+                        bridge.failedSender
+                            .sink { b in
+                                loadFailed = b
                             }
+                            .store(in: &cancellables)
+                        bridge.lockrotateSender
+                            .sink { b in
+                                if b {
+                                    OrientationManager.lock()
+                                }
+                                else {
+                                    OrientationManager.unlock()
+                                }
+                            }
+                            .store(in: &cancellables)
+                    }
+                    .onChange(of: shuldDismiss) {
+                        self.bridge = nil
+                        OrientationManager.unlock()
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(50))
+                            dismiss()
                         }
-                }
-                else {
-                    Color.clear
-                }
+                    }
             }
             else {
-                if let storage = storages.first, let fileid = fileids.first {
-                    RawTextUIView(storage: storage, fileid: fileid)
-                }
+                Color.clear
             }
         }
     }
 }
 
 #Preview {
-    OpenfileUIView(storages: ["Local"], fileids: [""], playlist: false)
+    OpenfileUIView(storages: ["Local"], fileids: [""], idx: 0, playlist: false)
 }

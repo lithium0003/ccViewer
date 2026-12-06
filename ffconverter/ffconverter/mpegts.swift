@@ -10,7 +10,7 @@ import Foundation
 import CoreMedia
 
 class TS_writer {
-    let PAT_interval = 1.0
+    let PAT_interval = 0.5
     let PCR_interval = 0.1
     
     let dest_url: URL
@@ -38,9 +38,14 @@ class TS_writer {
     
     var isFinished = false
     
+    // called when a segment [t1, t2) is listed, and when the playlist is finalized
+    // (used to keep the subtitle playlists in step with the main stream)
+    var onSegment: ((Double, Double) -> Void)?
+    var onFinalize: (() -> Void)?
+    
     let writeQueue = DispatchQueue(label: "write")
     
-    init(dest: URL, split_time: Double, time_hint: Double) {
+    init(dest: URL, split_time: Double,time_hint: Double) {
         dest_url = dest
         self.split_time = split_time
         self.time_hint = time_hint
@@ -76,19 +81,20 @@ class TS_writer {
             m3u8file?.write(data, maxLength: data.count)
             last_write_m3u8 = 0
         }
-        guard split_points.count > last_write_m3u8+1 else {
+        guard split_points.count > last_write_m3u8 + 1 else {
             return
         }
         let t1 = split_points[last_write_m3u8]
         let t2 = split_points[last_write_m3u8+1]
-        let value = max(1, (t2 - t1).seconds)
+        let value = (t2 - t1).seconds
         let entry = [
-            "#EXTINF:\(String(format: "%.8f", value)),",
+            "#EXTINF:\(String(format: "%.5f", value)),",
             String(format: "stream%08d.ts", last_write_m3u8),
             ].joined(separator: "\r\n")+"\r\n"
         let data = Array(entry.utf8)
         m3u8file?.write(data, maxLength: data.count)
         last_write_m3u8 += 1
+        onSegment?(t1.seconds, t2.seconds)
     }
     
     func write_callback(data: Data) {
@@ -110,9 +116,9 @@ class TS_writer {
         if let outfile = outfile {
             outfile.close()
             self.outfile = nil
-            split_count += 1
-            split_points += [t]
         }
+        split_count += 1
+        split_points += [t]
         //print(split_points)
         print(split_count)
         outfile = OutputStream(url: dest_url.appendingPathComponent(String(format: "stream%08d.ts", split_count)), append: false)
@@ -123,7 +129,14 @@ class TS_writer {
         write_m3u8()
     }
     
+    // finalize() may be called by finish_stream() and again by finish_encode()
+    var finalized = false
+
     func finalize() {
+        if finalized {
+            return
+        }
+        finalized = true
         if let outfile = outfile {
             outfile.close()
             self.outfile = nil
@@ -142,6 +155,8 @@ class TS_writer {
             ].joined(separator: "\r\n")+"\r\n"
         let data = Array(entry.utf8)
         m3u8file?.write(data, maxLength: data.count)
+        isFinished = true
+        onFinalize?()
     }
     
     func can_split(t: CMTime) -> Bool {
@@ -259,17 +274,6 @@ class TS_writer {
         guard PS_stream.count >= 0 else {
             return
         }
-        if self.last_time == nil {
-            while !isFinished, self.last_time == nil {
-                Thread.sleep(forTimeInterval: 0.01)
-            }
-        }
-        while !isFinished, let PTS = PTS, let last_time = self.last_time, PTS > last_time {
-            Thread.sleep(forTimeInterval: 0.01)
-        }
-        if isFinished {
-            return
-        }
         writeQueue.async {
             var PAT_write = false
             if self.last_PAT_time < 0 {
@@ -282,7 +286,14 @@ class TS_writer {
             if PAT_write {
                 self.initial_write()
             }
-            
+
+            if let PTS = PTS {
+                if self.can_split(t: PTS) {
+                    print("**************************************************")
+                    print("Split ", PTS.seconds)
+                }
+            }
+
             autoreleasepool {
                 let pes = TS_PESpacket()
                 pes.stream_id = 0xc0 + UInt8(index)
@@ -301,6 +312,14 @@ class TS_writer {
                 
                 for d in self.PES_packet(PID: PIDbase + UInt16(index), PES_data: pes) {
                     self.write_callback(data: d)
+                }
+
+                if let PTS = PTS {
+                    self.last_time = PTS
+                    if PTS.seconds > 0 {
+                        self.byterate = Double(self.data_count) / PTS.seconds
+                        self.calc_position = self.data_count
+                    }
                 }
             }
             //print("audio,", PTS?.seconds)
@@ -677,7 +696,11 @@ class TS_PESpacket {
         case 0xE0...0xEF:
             PES_packet_length = 0
         default:
-            PES_packet_length = UInt16(body.count)
+            if body.count > 0xFFFF {
+                PES_packet_length = 0
+            } else {
+                PES_packet_length = UInt16(body.count)
+            }
         }
         tmp = UInt8(PES_packet_length >> 8)
         ret.append(tmp)
@@ -702,9 +725,9 @@ class TS_PESpacket {
                 let PTS1 = CMTimeConvertScale(PTS, timescale: 27_000_000 / 300, method: .roundHalfAwayFromZero)
                 let DTS1 = CMTimeConvertScale(DTS, timescale: 27_000_000 / 300, method: .roundHalfAwayFromZero)
                 
-                let PTSk = PTS1.value % 0x1_FFFF_FFFF
-                let DTSk = DTS1.value % 0x1_FFFF_FFFF
-            
+                let PTSk = UInt64(bitPattern: PTS1.value) & 0x1_FFFF_FFFF
+                let DTSk = UInt64(bitPattern: DTS1.value) & 0x1_FFFF_FFFF
+                
                 tmp = 0b0011_0001
                 tmp |= UInt8(((PTSk >> 30) & 0b111) << 1)
                 header.append(tmp)
@@ -738,8 +761,8 @@ class TS_PESpacket {
                 ret.append(tmp)
                 
                 let PTS1 = CMTimeConvertScale(PTS, timescale: 27_000_000 / 300, method: .roundHalfAwayFromZero)
-                let PTSk = PTS1.value % 0x1_FFFF_FFFF
-                
+                let PTSk = UInt64(bitPattern: PTS1.value) & 0x1_FFFF_FFFF
+
                 tmp = 0b0010_0001
                 tmp |= UInt8(((PTSk >> 30) & 0b111) << 1)
                 header.append(tmp)

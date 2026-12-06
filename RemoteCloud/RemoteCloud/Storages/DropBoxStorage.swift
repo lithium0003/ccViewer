@@ -31,6 +31,8 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
     
     override var authURL: URL {
         let chars = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        // a new verifier each time: appending to the previous one grows past the 128 characters PKCE allows
+        code_verifier = ""
         for _ in 0..<64 {
             code_verifier += String(chars.randomElement()!)
         }
@@ -215,7 +217,20 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
     }
     
     func listFolder(path: String, cursor: String = "") async -> [[String:Any]]? {
-        let action = { [self] () async throws -> [[String:Any]]? in
+        // every page goes through callWithRetry, and one failed page makes the whole list nil:
+        // listChildren would delete the items of the missing pages from a partial list
+        var result: [[String:Any]] = []
+        var cursor = cursor
+        repeat {
+            guard let (entries, next) = try? await listFolderPage(path: path, cursor: cursor) else { return nil }
+            result += entries
+            cursor = next
+        } while cursor != ""
+        return result
+    }
+
+    func listFolderPage(path: String, cursor: String) async throws -> ([[String:Any]], String) {
+        try await callWithRetry(action: { [self] in
             os_log("%{public}@", log: log, type: .debug, "listFolder(dropbox:\(storageName ?? ""))")
 
             let url: String
@@ -237,17 +252,18 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                             "limit": 2000]
             }
             else {
-                jsondata = ["cursor": cursor,
-                            "limit": 2000]
+                // list_folder/continue takes only the cursor
+                jsondata = ["cursor": cursor]
             }
             guard let postData = try? JSONSerialization.data(withJSONObject: jsondata) else {
                 throw RetryError.Retry
             }
             request.httpBody = postData
 
-            guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+            guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                 throw RetryError.Retry
             }
+            try await checkResponse(urlResponse)
             let object = try JSONSerialization.jsonObject(with: data, options: [])
             guard let json = object as? [String: Any] else {
                 throw RetryError.Retry
@@ -256,33 +272,16 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                 print(e)
                 throw RetryError.Retry
             }
+            guard let entries = json["entries"] as? [[String: Any]] else {
+                throw RetryError.Retry
+            }
             let hasMore = json["has_more"] as? Bool ?? false
-            let cursor = json["cursor"] as? String ?? ""
-            if !hasMore {
-                return json["entries"] as? [[String: Any]]
+            let next = json["cursor"] as? String ?? ""
+            guard !hasMore || next != "" else {
+                throw RetryError.Retry
             }
-            let files = await listFolder(path: "", cursor: cursor)
-            if var files = files {
-                if let newfiles = json["entries"] as? [[String: Any]] {
-                    files += newfiles
-                }
-                return files
-            }
-            else {
-                return json["entries"] as? [[String: Any]]
-            }
-        }
-        do {
-            if cursor == "" {
-                return try await callWithRetry(action: action)
-            }
-            else {
-                return try await action()
-            }
-        }
-        catch {
-            return nil
-        }
+            return (entries, hasMore ? next : "")
+        })
     }
 
     override func listChildren(fileId: String, path: String) async {
@@ -345,8 +344,18 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                 else {
                     request.setValue("bytes=\(s)-\(s+length!-1)", forHTTPHeaderField: "Range")
                 }
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
+                }
+                try await checkResponse(urlResponse)
+                // an error answer (409 not found, 429 too many requests...) has a JSON body: never return or cache it as file data
+                let status = (urlResponse as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 || status == 206 else {
+                    os_log("%{public}@", log: log, type: .error, "readFile(dropbox:\(storageName ?? "") \(fileId)) status \(status)")
+                    if status == 429 || status >= 500 {
+                        throw RetryError.Retry
+                    }
+                    throw RetryError.Failed
                 }
                 if let length, data.count != length {
                     throw RetryError.Retry
@@ -379,9 +388,10 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 request.httpBody = postData
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any], let id = json["id"] as? String else {
                     throw RetryError.Retry
@@ -429,9 +439,10 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 request.httpBody = postData
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any] else {
                     throw RetryError.Retry
@@ -469,9 +480,10 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 request.httpBody = postData
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any] else {
                     throw RetryError.Retry
@@ -557,9 +569,10 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 request.httpBody = postData
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any], let metadata = json["metadata"] as? [String: Any], let id = metadata["id"] as? String else {
                     throw RetryError.Retry
@@ -635,9 +648,10 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 request.httpBody = postData
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any], let metadata = json["metadata"] as? [String: Any], let id = metadata["id"] as? String else {
                     throw RetryError.Retry
@@ -715,7 +729,7 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                 request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
                 request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
                 
-                let jsondata = "{\"path\":\"\(parentId)/\(self.convertUnicode(uploadname))\",\"mode\":\"add\",\"autorename\":true,\"mute\":false,\"strict_conflict\":false}";
+                let jsondata = "{\"path\":\"\(self.convertUnicode("\(parentId)/\(uploadname)"))\",\"mode\":\"add\",\"autorename\":true,\"mute\":false,\"strict_conflict\":false}";
                 
                 request.setValue(jsondata, forHTTPHeaderField: "Dropbox-API-Arg")
                 guard let postData = try? Data(contentsOf: target) else {
@@ -728,9 +742,10 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                     Task { await uploadProgressManeger.removeCallback(url: request.url!) }
                 }
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request, delegate: self) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request, delegate: self) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any], let id = json["id"] as? String else {
                     throw RetryError.Retry
@@ -819,7 +834,7 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                         request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
                         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
                         
-                        let jsondata = "{\"cursor\":{\"session_id\":\"\(session_id)\",\"offset\":\(offset)},\"commit\": {\"path\":\"\(parentId)/\(self.convertUnicode(uploadname))\",\"mode\":\"add\",\"autorename\":true,\"mute\":false,\"strict_conflict\":false}}";
+                        let jsondata = "{\"cursor\":{\"session_id\":\"\(session_id)\",\"offset\":\(offset)},\"commit\": {\"path\":\"\(self.convertUnicode("\(parentId)/\(uploadname)"))\",\"mode\":\"add\",\"autorename\":true,\"mute\":false,\"strict_conflict\":false}}";
                         request.setValue(jsondata, forHTTPHeaderField: "Dropbox-API-Arg")
                     }
                     await uploadProgressManeger.setCallback(url: request.url!, total: Int64(fileSize), callback: progress)
@@ -829,9 +844,10 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                     await uploadProgressManeger.setOffset(url: request.url!, offset: Int64(offset))
                     offset += srcData.count
                     
-                    guard let (data, _) = try? await URLSession.shared.upload(for: request, from: srcData, delegate: self) else {
+                    guard let (data, urlResponse) = try? await URLSession.shared.upload(for: request, from: srcData, delegate: self) else {
                         throw RetryError.Retry
                     }
+                    try await checkResponse(urlResponse)
                     if let object = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] {
                         if let e = object["error"] as? [String: Any] {
                             print(e)
@@ -877,8 +893,23 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
         }
     }
     
+    /// Escape a string for a JSON string literal in the Dropbox-API-Arg header, which must be ASCII:
+    /// every non-ASCII character as \uXXXX of its UTF-16 code units (so characters beyond the BMP become a surrogate pair)
     func convertUnicode(_ str: String) -> String {
-        return str.flatMap({ $0.unicodeScalars }).map({ $0.escaped(asASCII: true).replacingOccurrences(of: #"\\u\{([0-9a-fA-F]+)\}"#, with: #"\\u$1"#, options: .regularExpression) }).joined()
+        var ret = ""
+        for unit in str.utf16 {
+            switch unit {
+            case 0x22:
+                ret += "\\\""
+            case 0x5C:
+                ret += "\\\\"
+            case 0x20..<0x7F:
+                ret.unicodeScalars.append(Unicode.Scalar(unit)!)
+            default:
+                ret += String(format: "\\u%04x", unit)
+            }
+        }
+        return ret
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {

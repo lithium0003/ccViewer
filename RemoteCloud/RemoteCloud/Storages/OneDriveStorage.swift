@@ -118,7 +118,9 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 return false
             }
             let tokenLife = TimeInterval(expires_in)
-            await saveToken(accessToken: accessToken, refreshToken: currentRefreshToken, tokenLife: tokenLife)
+            // Microsoft issues a new refresh token on each refresh: keep it, or the sign-in expires with the first one
+            let newRefreshToken = json["refresh_token"] as? String ?? currentRefreshToken
+            await saveToken(accessToken: accessToken, refreshToken: newRefreshToken.isEmpty ? currentRefreshToken : newRefreshToken, tokenLife: tokenLife)
             return true
         }
         catch {
@@ -163,7 +165,20 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
     }
     
     func listFiles(itemId: String, nextLink: String) async -> [[String:Any]]? {
-        let action = { [self] () async throws -> [[String:Any]]? in
+        // every page goes through callWithRetry, and one failed page makes the whole list nil:
+        // listChildren would delete the items of the missing pages from a partial list
+        var result: [[String:Any]] = []
+        var nextLink = nextLink
+        repeat {
+            guard let (files, next) = try? await listFilesPage(itemId: itemId, nextLink: nextLink) else { return nil }
+            result += files
+            nextLink = next
+        } while nextLink != ""
+        return result
+    }
+
+    func listFilesPage(itemId: String, nextLink: String) async throws -> ([[String:Any]], String) {
+        try await callWithRetry(action: { [self] in
             os_log("%{public}@", log: log, type: .debug, "listFiles(onedrive:\(storageName ?? ""))")
             
             let fields = "id,name,size,createdDateTime,lastModifiedDateTime,folder,file"
@@ -180,7 +195,8 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
             request.httpMethod = "GET"
             request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
             
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, urlResponse) = try await URLSession.shared.data(for: request)
+            try await checkResponse(urlResponse)
             let object = try JSONSerialization.jsonObject(with: data, options: [])
             guard let json = object as? [String: Any] else {
                 throw RetryError.Retry
@@ -189,28 +205,11 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 print(e)
                 throw RetryError.Retry
             }
-            let nextLink = json["@odata.nextLink"] as? String ?? ""
-            if nextLink != "" {
-                if var files = await listFiles(itemId: itemId, nextLink: nextLink) {
-                    if let newfiles = json["value"] as? [[String: Any]] {
-                        files += newfiles
-                    }
-                    return files
-                }
+            guard let files = json["value"] as? [[String: Any]] else {
+                throw RetryError.Retry
             }
-            return json["value"] as? [[String: Any]]
-        }
-        do {
-            if nextLink != "" {
-                return try await action()
-            }
-            else {
-                return try await callWithRetry(action: action)
-            }
-        }
-        catch {
-            return nil
-        }
+            return (files, json["@odata.nextLink"] as? String ?? "")
+        })
     }
     
     func storeItem(item: [String: Any], existingItem: RemoteData? = nil, parentFileId: String? = nil, parentPath: String? = nil, context: NSManagedObjectContext) {
@@ -321,9 +320,10 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 request.httpMethod = "GET"
                 request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any] else {
                     throw RetryError.Retry
@@ -340,7 +340,6 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 try await Task.sleep(for: .milliseconds(Int((Double.random(in: 0..<callWait)) * 1000)))
                 var request2: URLRequest = URLRequest(url: URL(string: downLink)!)
                 request2.httpMethod = "GET"
-                request2.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
                 let s = start ?? 0
                 if length == nil {
                     request2.setValue("bytes=\(s)-", forHTTPHeaderField: "Range")
@@ -388,9 +387,10 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 request.httpBody = postData
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any], let id = json["id"] as? String else {
                     throw RetryError.Retry
@@ -472,9 +472,10 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 request.httpMethod = "GET"
                 request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any] else {
                     throw RetryError.Retry
@@ -519,9 +520,10 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 request.httpMethod = "GET"
                 request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any] else {
                     throw RetryError.Retry
@@ -558,9 +560,10 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 request.httpBody = postData
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 let object = try JSONSerialization.jsonObject(with: data, options: [])
                 guard let json = object as? [String: Any] else {
                     throw RetryError.Retry
@@ -677,9 +680,10 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 let postData = try? JSONSerialization.data(withJSONObject: json)
                 request.httpBody = postData
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request) else {
+                guard let (data, urlResponse) = try? await URLSession.shared.data(for: request) else {
                     throw RetryError.Retry
                 }
+                try await checkResponse(urlResponse)
                 guard let object = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
                     throw RetryError.Retry
                 }

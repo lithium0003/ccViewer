@@ -30,6 +30,7 @@ void *makeconvert_arg(char *name,
                       double duration,
                       int arib_convert_text,
                       double(*set_duration)(void *opaque, double duration),
+                      int(*is_need_wait)(void *opaque, int streamidx),
                       int(*read_packet)(void *opaque, unsigned char *buf, int buf_size),
                       long long(*seek)(void *opaque, long long offset, int whence),
                       void(*cancel)(void *opaque),
@@ -38,7 +39,8 @@ void *makeconvert_arg(char *name,
                       void(*encode_text)(void *opaque, double pts_s, double pts_e, const char *data, int ass, int ch),
                       void(*finish)(void *opaque),
                       void(*stream_count)(void *opaque, int audios, int main_audio, const char * const audio_language[], int subtitles, int main_subtitle, const char * const subtitle_language[]),
-                      void(*stream_select)(void *opaque, int *result, int video_count, const int video_index[], const char * const video_language[], int subtile_count, const int subtile_index[], const char * const subtitle_language[]))
+                      void(*stream_select)(void *opaque, int *result, int video_count, const int video_index[], const char * const video_language[], int subtile_count, const int subtile_index[], const char * const subtitle_language[]),
+                      void(*finish_stream)(void *opaque, int streamidx))
 {
     struct convert_param *param = (struct convert_param *)av_malloc(sizeof(struct convert_param));
     param->name = name;
@@ -48,6 +50,7 @@ void *makeconvert_arg(char *name,
     param->duration = duration;
     param->arib_convert_text = arib_convert_text;
     param->set_duration = set_duration;
+    param->is_need_wait = is_need_wait;
     param->read_packet = read_packet;
     param->seek = seek;
     param->cancel = cancel;
@@ -57,6 +60,7 @@ void *makeconvert_arg(char *name,
     param->finish = finish;
     param->stream_count = stream_count;
     param->stream_select = stream_select;
+    param->finish_stream = finish_stream;
     return param;
 }
 

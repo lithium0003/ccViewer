@@ -148,6 +148,10 @@ struct CryptCloudViewerApp: App {
                     GCKCastContext.sharedInstance().useDefaultExpandedMediaControls = true
 
                     initParams()
+                    Task {
+                        // send marks that did not reach the cloud, and drop the ones removed on other devices
+                        await CloudFactory.shared.mark.checkCloudMarks()
+                    }
                 }
                 .onOpenURL{ url in
                     if GIDSignIn.sharedInstance.handle(url) {

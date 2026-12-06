@@ -117,6 +117,7 @@ struct ImageShowUIView_iOS18: View {
                         .onTapGesture(count: 1) {
                             hideHeader.toggle()
                         }
+                        .frame(minWidth: geo.size.width, minHeight: geo.size.height)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollPosition($position)
@@ -471,6 +472,7 @@ struct ImageShowUIView_iOS17: View {
                             .onTapGesture(count: 1) {
                                 hideHeader.toggle()
                             }
+                            .frame(minWidth: geo.size.width, minHeight: geo.size.height)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .onTapGesture(count: 3) {

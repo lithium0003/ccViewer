@@ -145,9 +145,23 @@ public class FilesStorage: RemoteStorageBase {
                         targetURL.appendPathComponent(fileId, conformingTo: .data)
                     }
                     
-                    guard let fileURLs = try? FileManager.default.contentsOfDirectory(at: targetURL, includingPropertiesForKeys: nil) else {
+                    // the attributes come with the listing: no separate query per item (a network round trip
+                    // for a server or a file provider), and read while the coordinated access lasts
+                    let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .creationDateKey, .contentModificationDateKey]
+                    guard let fileURLs = try? FileManager.default.contentsOfDirectory(at: targetURL, includingPropertiesForKeys: keys) else {
                         continuation.resume()
                         return
+                    }
+                    let entries: [(id: String, name: String, folder: Bool, size: Int64, cdate: Date?, mdate: Date?)] = fileURLs.compactMap { fileURL in
+                        // an item whose attributes cannot be read is treated as gone
+                        guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
+                              values.isRegularFile == true || values.isDirectory == true,
+                              let id = FilesStorage.getIdFromURL(url: fileURL, baseUrl: baseUrl) else {
+                            return nil
+                        }
+                        let folder = values.isDirectory == true
+                        return (id: id, name: fileURL.lastPathComponent.precomposedStringWithCanonicalMapping, folder: folder,
+                                size: folder ? 0 : Int64(values.fileSize ?? 0), cdate: values.creationDate, mdate: values.contentModificationDate)
                     }
                     
                     let viewContext = CloudFactory.shared.data.backgroundContext
@@ -161,14 +175,9 @@ public class FilesStorage: RemoteStorageBase {
                                 if let id = item.id { dict[id] = item }
                             }
                             
-                            for fileURL in fileURLs {
-                                guard let attr = try? FileManager.default.attributesOfItem(atPath: fileURL.path(percentEncoded: false)),
-                                      let t = attr[.type] as? FileAttributeType, (t == .typeRegular || t == .typeDirectory) else {
-                                    continue
-                                }
-                                
-                                guard let id = FilesStorage.getIdFromURL(url: fileURL, baseUrl: baseUrl) else { continue }
-                                let name = fileURL.lastPathComponent.precomposedStringWithCanonicalMapping
+                            for entry in entries {
+                                let id = entry.id
+                                let name = entry.name
                                 let targetItem: RemoteData
                                 
                                 if let existing = existingDict.removeValue(forKey: id) {
@@ -189,16 +198,16 @@ public class FilesStorage: RemoteStorageBase {
                                 targetItem.name = name
                                 
                                 let comp = name.components(separatedBy: ".")
-                                if comp.count > 1 && t != .typeDirectory {
+                                if comp.count > 1 && !entry.folder {
                                     targetItem.ext = comp.last!.lowercased()
                                 } else {
                                     targetItem.ext = ""
                                 }
                                 
-                                targetItem.cdate = attr[.creationDate] as? Date
-                                targetItem.mdate = attr[.modificationDate] as? Date
-                                targetItem.folder = (t == .typeDirectory)
-                                targetItem.size = attr[.size] as? NSNumber as? Int64 ?? 0
+                                targetItem.cdate = entry.cdate
+                                targetItem.mdate = entry.mdate
+                                targetItem.folder = entry.folder
+                                targetItem.size = entry.size
                                 targetItem.parent = fileId
                                 
                                 if fileId == "" {
@@ -216,6 +225,10 @@ public class FilesStorage: RemoteStorageBase {
                         }
                         continuation.resume()
                     }
+                }
+                // the accessor is not called when coordination fails: resume here or the caller waits forever
+                if error != nil {
+                    continuation.resume()
                 }
             }
         }
@@ -365,6 +378,10 @@ public class FilesStorage: RemoteStorageBase {
                     }
                     continuation.resume(returning: ret)
                 }
+                // the accessor is not called when coordination fails: resume here or the caller waits forever
+                if error != nil {
+                    continuation.resume(returning: nil)
+                }
             }
         }
         catch let error {
@@ -427,6 +444,10 @@ public class FilesStorage: RemoteStorageBase {
                     catch {
                         continuation.resume(returning: nil)
                     }
+                }
+                // the accessor is not called when coordination fails: resume here or the caller waits forever
+                if error != nil {
+                    continuation.resume(returning: nil)
                 }
             }
         }
@@ -496,6 +517,10 @@ public class FilesStorage: RemoteStorageBase {
                         continuation.resume(returning: nil)
                     }
                 }
+                // the accessor is not called when coordination fails: resume here or the caller waits forever
+                if error != nil {
+                    continuation.resume(returning: nil)
+                }
             }
         }
         catch let error {
@@ -552,6 +577,10 @@ public class FilesStorage: RemoteStorageBase {
                     catch {
                         continuation.resume(returning: false)
                     }
+                }
+                // the accessor is not called when coordination fails: resume here or the caller waits forever
+                if error != nil {
+                    continuation.resume(returning: false)
                 }
             }
         }
@@ -619,6 +648,10 @@ public class FilesStorage: RemoteStorageBase {
                         continuation.resume(returning: nil)
                     }
                 }
+                // the accessor is not called when coordination fails: resume here or the caller waits forever
+                if error != nil {
+                    continuation.resume(returning: nil)
+                }
             }
         }
         catch let error {
@@ -670,6 +703,10 @@ public class FilesStorage: RemoteStorageBase {
                         continuation.resume(returning: nil)
                     }
                 }
+                // the accessor is not called when coordination fails: resume here or the caller waits forever
+                if error != nil {
+                    continuation.resume(returning: nil)
+                }
             }
         }
         catch let error {
@@ -716,7 +753,16 @@ public class FilesStorage: RemoteStorageBase {
                 do {
                     let attr = try FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false))
                     let fileSize = attr[.size] as! UInt64
-                    Task { try await progress?(0, Int64(fileSize)) }
+                    Task {
+                        do {
+                            try await progress?(0, Int64(fileSize))
+                        }
+                        catch {
+                            print(error)
+                            continuation.resume(returning: nil)
+                            return
+                        }
+                    }
                     
                     try FileManager.default.moveItem(at: target, to: newURL)
                     
@@ -728,13 +774,17 @@ public class FilesStorage: RemoteStorageBase {
                         }
                         let id = FilesStorage.getIdFromURL(url: newURL, baseUrl: baseUrl)
                         continuation.resume(returning: id)
-                        try await progress?(Int64(fileSize), Int64(fileSize))
+                        try? await progress?(Int64(fileSize), Int64(fileSize))
                     }
                 }
                 catch {
                     print(error)
                     continuation.resume(returning: nil)
                 }
+            }
+            // the accessor is not called when coordination fails: resume here or the caller waits forever
+            if error != nil {
+                continuation.resume(returning: nil)
             }
         }
     }

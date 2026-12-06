@@ -23,7 +23,7 @@ public class AudioSessionManager {
     
     private init() {}
     
-    public func activateSession() {
+    public func activateSession() async {
         updateCategoryForCurrentRoute()
         
         if !isObserving {
@@ -44,7 +44,7 @@ public class AudioSessionManager {
         }
     }
     
-    public func deactivateSession() {
+    public func deactivateSession() async {
         if isObserving {
             NotificationCenter.default.removeObserver(self, name: AVAudioSession.routeChangeNotification, object: nil)
             isObserving = false
@@ -72,8 +72,10 @@ public class AudioSessionManager {
         
         let isHeadphoneConnected = currentOutputs.contains { headphonePorts.contains($0.portType) }
         
+        // the user can choose PiP / background play (.playback) over the silent switch (.soloAmbient)
+        let alwaysPlayback = UserDefaults.standard.bool(forKey: "ffplay alwaysPlayback")
         do {
-            if isHeadphoneConnected {
+            if isHeadphoneConnected || alwaysPlayback {
                 try session.setCategory(.playback, mode: .default)
             } else {
                 try session.setCategory(.soloAmbient, mode: .default)
@@ -85,12 +87,12 @@ public class AudioSessionManager {
 }
 
 public class Player {
-    public class func prepare(storages: [String], fileids: [String], playlist: Bool) async -> StreamBridge {
+    public class func prepare(items: [RemoteItem], initPlayPos: Int, playlist: Bool) async -> StreamBridge {
         PiPManager.shared.stopCallback?()
         PiPManager.shared.stopCallback = nil
         try? await Task.sleep(for: .milliseconds(500))
 
-        let bridge = await StreamBridge(storages: storages, fileids: fileids, playlist: playlist)
+        let bridge = await StreamBridge(items: items, initPlayPos: initPlayPos, playlist: playlist)
         return bridge
     }
 }
@@ -105,16 +107,15 @@ public class PiPManager {
 
 public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate, AVPictureInPictureControllerDelegate {
     let playlist: Bool
-    var remotes: [(String, String)]
+    let playAll: Bool
+    var remotes: [RemoteItem]
     var curIdx = 0
     var idx = 0
     var remoteItem: RemoteItem?
     var stream: RemoteStream?
     var paletteStr = ""
     var position: Int64
-    var soundPTS: Double
-    var videoPTS: Double
-    var lastVideoPTS = -1.0
+    var aspectRatio: CGFloat = .nan
     var playbackRate: Double = 1.0
     var name: String
     var mediaDuration: Double
@@ -145,6 +146,7 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
     public let infoTextSender = PassthroughSubject<String, Never>()
     public let artworkImageSender = PassthroughSubject<UIImage?, Never>()
     public let positionSender = PassthroughSubject<Double, Never>()
+    public let aspectRatioSender = PassthroughSubject<CGFloat, Never>()
 
     public let failedSender = PassthroughSubject<Bool, Never>()
     public let durationSender = PassthroughSubject<Double, Never>()
@@ -170,21 +172,25 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
     var param: UnsafeMutableRawPointer?
     
     var userBreak = false
+    // the user moved to another item (next / previous) while playing
+    var userSkipped = false
 
     var cancellables: Set<AnyCancellable> = []
     
-    init(storages: [String], fileids: [String], playlist: Bool) async {
+    init(items: [RemoteItem], initPlayPos: Int, playlist: Bool) async {
         await UIApplication.shared.beginReceivingRemoteControlEvents()
-        AudioSessionManager.shared.activateSession()
+        await AudioSessionManager.shared.activateSession()
 
         self.playlist = playlist
-        remotes = zip(storages, fileids).map({ ($0, $1) })
+        remotes = items
+        curIdx = max(0, min(initPlayPos, remotes.count - 1))
+        playAll = initPlayPos < 0
         remoteItem = nil
         stream = nil
         name = ""
         position = 0
-        soundPTS = Double.nan
-        videoPTS = Double.nan
+        playPos = 0
+        playPos = 0
         mediaDuration = 0
         sound = AudioQueuePlayer.shared
         super.init()
@@ -370,8 +376,8 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
         return count
     }
 
-    let draw_pict: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, Int32, Int32, UnsafeMutablePointer<Int32>?, Double) -> Void = {
-        (ref, image_buf, width, height, linesizes, t) in
+    let draw_pict: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, Int32, Int32, Float32, UnsafeMutablePointer<Int32>?, Double) -> Void = {
+        (ref, image_buf, width, height, aspect_ratio, linesizes, t) in
         if let ref_unwrapped = ref, let images = image_buf, let linesizes = linesizes {
             let stream = Unmanaged<StreamBridge>.fromOpaque(ref_unwrapped).takeUnretainedValue()
             if stream.isCancel {
@@ -380,11 +386,14 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
             if t.isNaN {
                 return
             }
-            stream.videoPTS = t
+            if stream.aspectRatio != CGFloat(aspect_ratio) {
+                stream.aspectRatio = CGFloat(aspect_ratio)
+                stream.aspectRatioSender.send(stream.aspectRatio)
+            }
+            if stream.soundOnly == 2 {
+                stream.playPos = t
+            }
             autoreleasepool {
-                if stream.soundOnly == 2 {
-                    stream.playPos = t
-                }
                 guard let displayLayer = stream.displayLayer else {
                     return
                 }
@@ -414,6 +423,17 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
                     let dline3 = CVPixelBufferGetBytesPerRowOfPlane(validPixelBuffer, 2)
                     for y in 0..<Int(height) / 2 {
                         memcpy(vp! + dline3 * y, vsrc + sline3 * y, Int(width)/2)
+                    }
+                }
+                // The frame keeps its stored size (pixels may not be square).
+                // Tell the pixel aspect ratio so that PiP, which sizes its window from the buffer, shows the right shape.
+                if width > 0, height > 0, aspect_ratio > 0 {
+                    let displayWidth = Int((Double(aspect_ratio) * Double(height)).rounded())
+                    if displayWidth > 0, displayWidth != Int(width) {
+                        CVBufferSetAttachment(validPixelBuffer, kCVImageBufferPixelAspectRatioKey, [
+                            kCVImageBufferPixelAspectRatioHorizontalSpacingKey: displayWidth,
+                            kCVImageBufferPixelAspectRatioVerticalSpacingKey: Int(width),
+                        ] as CFDictionary, .shouldPropagate)
                     }
                 }
                 var formatDescription: CMFormatDescription?
@@ -583,12 +603,7 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
     }
 
     func setupArtwork(_ i: Int) async {
-        let (storage, fileid) = remotes[i]
-        guard let item = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid)?.getItem() else {
-            artworkImageSender.send(nil)
-            image = nil
-            return
-        }
+        let item = remotes[i]
         let parentId: String
         var basename = ""
         if let subitem = item as? CueSheetRemoteItem {
@@ -605,8 +620,8 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
             basename = components.joined(separator: ".")
         }
         
-        if let imageitem = await CloudFactory.shared.data.getImage(storage: storage, parentId: parentId, baseName: basename) {
-            if let imagestream = await CloudFactory.shared.data.getData(storage: storage, fileId: imageitem.id ?? "")?.getItem()?.open() {
+        if let imageitem = await CloudFactory.shared.data.getImage(storage: item.storage, parentId: parentId, baseName: basename) {
+            if let imagestream = await CloudFactory.shared.data.getData(storage: item.storage, fileId: imageitem.id ?? "")?.getItem()?.open() {
                 defer {
                     imagestream.isLive = false
                 }
@@ -753,24 +768,6 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
         }
         initDoneSender.send(false)
 
-        var all_done = remotes.count > 1
-        if !playlist {
-            await withTaskGroup { group in
-                for (storage, fileid) in remotes {
-                    group.addTask {
-                        if let p = await CloudFactory.shared.mark.getMark(storage: storage, targetID: fileid) {
-                            p > 0
-                        }
-                        else {
-                            false
-                        }
-                    }
-                }
-                for await b in group {
-                    all_done = all_done && b
-                }
-            }
-        }
         let aribText = UserDefaults.standard.bool(forKey: "ARIB_subtitle_convert_to_text")
         let loudnorm = UserDefaults.standard.bool(forKey: "ffplay loudnorm")
         var ret = -1
@@ -789,13 +786,20 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
             }
             let t = load_sound(self.param, buffer, Int32(capacity/2))
             if t.isFinite {
-                self.soundPTS = t
                 self.playPos = t
-                self.positionSender.send(t)
             }
             return t
         }
         
+        var one_done = false
+        // retry of the current item when it fails (could not start, or the input gave up in the middle)
+        let retryWaits: [Duration] = [.seconds(2), .seconds(5)]
+        var retryCount = 0
+        // position (ratio) to start the retry from
+        var resumePos = Double.nan
+        // items given up in a row: stop when the whole list has failed (even with loop)
+        var failedInRow = 0
+        var gaveUp = false
         while loop || curIdx < remotes.count {
             idx = curIdx
             if idx < 0 {
@@ -803,38 +807,16 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
             }
             if idx >= remotes.count {
                 idx = 0
-                all_done = true
             }
-            if idx == 0, shuffle {
+            // do not reshuffle while retrying the same item
+            if idx == 0, shuffle, retryCount == 0 {
                 remotes = remotes.shuffled()
             }
             curIdx = idx
             isCancel = false
-            let (storage, fileid) = remotes[idx]
-            guard let item = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid)?.getItem() else {
-                curIdx += 1
-                continue
-            }
-            if let uti = UTType(filenameExtension: item.ext), uti.conforms(to: .text) {
-                curIdx += 1
-                continue
-            }
-            else if let uti = UTType(filenameExtension: item.ext), uti.conforms(to: .image) {
-                curIdx += 1
-                continue
-            }
-            else if let uti = UTType(filenameExtension: item.ext), uti.conforms(to: .pdf) {
-                curIdx += 1
-                continue
-            }
-            else if item.ext == "conf" {
-                curIdx += 1
-                continue
-            }
-            else if item.ext == "cue" {
-                curIdx += 1
-                continue
-            }
+            // the read retries of the previous item must not carry over
+            failCount = 0
+            let item = remotes[idx]
             remoteItem = item
             if let dvdItem = item as? DVDRemoteItem, let chapter = dvdItem.chapters.first {
                 paletteStr = chapter.3
@@ -842,8 +824,7 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
             stream = await item.open()
             name = item.name
             position = 0
-            soundPTS = Double.nan
-            videoPTS = Double.nan
+            playPos = 0
             mediaDuration = 0
             soundOnlySender.send(false)
             titleSender.send(name)
@@ -861,18 +842,15 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
             await setupArtwork(idx)
 
             var partial_start = Double.nan
-            if !playlist, !all_done, let p = await CloudFactory.shared.mark.getMark(storage: storage, targetID: fileid) {
-                if remotes.count > 1 {
-                    if p < 0 || p > 0.99 {
-                        curIdx += 1
-                        continue
-                    }
-                    partial_start = p
-                }
-                else if p < 0.99 {
+            if resumePos.isFinite {
+                partial_start = resumePos
+            }
+            else if !playlist, !playAll, !one_done, let p = await CloudFactory.shared.mark.getMark(storage: item.storage, targetID: item.id) {
+                if p < 0.99 {
                     partial_start = p
                 }
             }
+            userSkipped = false
             
             ret = await withCheckedContinuation { continuation in
                 let latency = AVAudioSession.sharedInstance().outputLatency
@@ -909,7 +887,7 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
                         free(cNamePtr)
                         free(cPalettePtr)
                     }
-                    AudioSessionManager.shared.activateSession()
+                    await AudioSessionManager.shared.activateSession()
 
                     initDoneSender.send(true)
                     run_play(param!)
@@ -921,14 +899,17 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
                         }
                     }
                     var ret = Int(run_finish(param!))
+                    one_done = true
                     param = nil
                     if userBreak {
                         ret = 1
                     }
                     task.cancel()
+                    userSkipped = idx != curIdx
                     if idx == curIdx {
                         curIdx += 1
-                        if ret >= 0 && !playlist {
+                        // -2: the input gave up in the middle: keep the position for resuming later
+                        if (ret >= 0 || ret == -2) && !playlist {
                             if item.size > 0 && mediaDuration > 0 {
                                 await CloudFactory.shared.mark.setMark(storage: item.storage, targetID: item.id, parentID: item.parent, position: max(0, min(1, playPos / mediaDuration)))
                             }
@@ -956,6 +937,46 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
             if ret == 1 {
                 break
             }
+            if ret < 0, !userSkipped {
+                // -1: could not start, -2: the input gave up in the middle (network lost etc.)
+                if ret == -2, mediaDuration > 0 {
+                    resumePos = max(0, min(1, playPos / mediaDuration))
+                }
+                else {
+                    resumePos = partial_start
+                }
+                if retryCount < retryWaits.count {
+                    // play the same item again after a while
+                    let wait = retryWaits[retryCount]
+                    retryCount += 1
+                    print("play failed \(ret), retry \(retryCount) after \(wait)")
+                    curIdx = idx
+                    try? await Task.sleep(for: wait)
+                    if userBreak || isCancel {
+                        break
+                    }
+                    continue
+                }
+                retryCount = 0
+                resumePos = Double.nan
+                if ret == -2 {
+                    // the network seems lost: going to the next item is useless
+                    gaveUp = true
+                    break
+                }
+                failedInRow += 1
+                if failedInRow >= remotes.count {
+                    gaveUp = true
+                    break
+                }
+                // could not start this item: go to the next one (curIdx is already advanced)
+                continue
+            }
+            retryCount = 0
+            resumePos = Double.nan
+            if ret >= 0 {
+                failedInRow = 0
+            }
         }
 
         PiPManager.shared.stopCallback = nil
@@ -964,14 +985,14 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
             pipController?.stopPictureInPicture()
             pipController = nil
 
-            AudioSessionManager.shared.deactivateSession()
+            await AudioSessionManager.shared.deactivateSession()
             UIApplication.shared.endReceivingRemoteControlEvents()
 
             delObserver()
             finishRemoteTransportControls()
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         }.value
-        return count == 0
+        return count == 0 || gaveUp
     }
     
     func setObserver() {
@@ -1063,8 +1084,6 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
                 if let param = self.param {
                     run_pause(param, self.pause ? 0 : 1)
                 }
-                let t = self.soundPTS.isNaN ? self.videoPTS : self.soundPTS
-                self.playPos = t
             }
             return .success
         }
@@ -1078,8 +1097,6 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
                 if let param = self.param {
                     run_pause(param, 1)
                 }
-                let t = self.soundPTS.isNaN ? self.videoPTS : self.soundPTS
-                self.playPos = t
             }
             return .success
         }
@@ -1093,8 +1110,6 @@ public class StreamBridge: NSObject, AVPictureInPictureSampleBufferPlaybackDeleg
                 if let param = self.param {
                     run_pause(param, 0)
                 }
-                let t = self.soundPTS.isNaN ? self.videoPTS : self.soundPTS
-                self.playPos = t
             }
             return .success
         }

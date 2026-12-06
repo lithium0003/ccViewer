@@ -179,6 +179,22 @@ actor SftpConnection {
         return Array(UnsafeBufferPointer(start: hash, count: hlen))
     }
     
+    private var connectTask: Task<Void, Error>?
+    
+    /// Connect if not connected. connect() suspends (Task.yield, host key prompt), so without this a second call
+    /// coming in meanwhile would see isConnected == false and free the session that is still being set up.
+    func ensureConnected() async throws {
+        if let task = connectTask {
+            try await task.value
+            return
+        }
+        if isConnected { return }
+        let task = Task { try await self.connect() }
+        connectTask = task
+        defer { connectTask = nil }
+        try await task.value
+    }
+    
     func connect() async throws {
         disconnect()
         currentSessionId += 1
@@ -191,6 +207,9 @@ actor SftpConnection {
             _ = ssh_options_set(sshSession, SSH_OPTIONS_HOST, hostPtr)
         }
         ssh_options_set(sshSession, SSH_OPTIONS_PORT, &connectionInfo.port)
+        // give up on an unreachable server instead of waiting for the system TCP timeout
+        var timeout: Int = 10
+        ssh_options_set(sshSession, SSH_OPTIONS_TIMEOUT, &timeout)
         connectionInfo.username.withCString { userPtr in
             _ = ssh_options_set(sshSession, SSH_OPTIONS_USER, userPtr)
         }
@@ -305,7 +324,7 @@ actor SftpConnection {
     }
     
     func listDirectory(path: String) async throws -> [SftpFileStat] {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else {
             throw SSHError.memoryError
         }
@@ -317,8 +336,6 @@ actor SftpConnection {
             disconnect()
             throw SSHError.sftpError(sftpError)
         }
-        defer { sftp_closedir(dir) }
-        
         var results: [SftpFileStat] = []
         
         while let attr = sftp_readdir(sftp, dir) {
@@ -344,8 +361,11 @@ actor SftpConnection {
             results.append(stat)
         }
         
-        if sftp_dir_eof(dir) == 0 {
-            let sftpError = sftp_get_error(sftp)
+        let eof = sftp_dir_eof(dir) != 0
+        let sftpError = sftp_get_error(sftp)
+        // close the directory while its sftp session is still alive: disconnect() frees the session
+        sftp_closedir(dir)
+        if !eof {
             disconnect()
             throw SSHError.sftpError(sftpError)
         }
@@ -354,7 +374,7 @@ actor SftpConnection {
     }
     
     func mkdir(path: String) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         let rc = resolve(path).withCString { sftp_mkdir(sftp, $0, mode_t(0o755)) }
@@ -364,7 +384,7 @@ actor SftpConnection {
     }
     
     func delete(path: String) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         let targetPath = resolve(path)
@@ -388,6 +408,9 @@ actor SftpConnection {
                 try await delete(path: childPath)
             }
             
+            // the recursive calls may have reconnected: the session taken above can be freed by now
+            try await ensureConnected()
+            guard let sftp = sftpSession else { throw SSHError.memoryError }
             let rmdirRc = targetPath.withCString { sftp_rmdir(sftp, $0) }
             if rmdirRc != SSH_OK {
                 try handleSftpErrorAndThrow(sftp_get_error(sftp))
@@ -398,7 +421,7 @@ actor SftpConnection {
     }
     
     func rename(oldPath: String, newPath: String) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         let rc = resolve(oldPath).withCString { oldPtr in
@@ -412,7 +435,7 @@ actor SftpConnection {
     }
     
     func setModificationTime(path: String, date: Date) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         var attr = sftp_attributes_struct()
@@ -428,7 +451,7 @@ actor SftpConnection {
     }
     
     func openFile(path: String) async throws -> SftpFileHandle {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         guard let file = resolve(path).withCString({ sftp_open(sftp, $0, O_RDONLY, 0) }) else {
@@ -521,7 +544,7 @@ actor SftpConnection {
     }
     
     func writeFile(path: String, target: URL, progress: ((Int64, Int64) async throws -> Void)? = nil) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         max_write_length = sftp_limits(sftp).pointee.max_write_length
         
@@ -1057,24 +1080,12 @@ public class SftpStorage: NetworkStorage {
                 rootPath: await getRootPath(),
             )
         }
-        guard let sshconfig else {
+        // no connecting here: this runs before every call, and connecting all the pool one by one
+        // stalls each call while the server cannot be reached. Each call connects the one connection it uses.
+        guard let sshconfig, !sshconfig.hostname.isEmpty else {
             return false
         }
-        var isAnyConnected = false
-        for conn in connections {
-            if await !conn.isConnected {
-                await conn.setConnectionInfo(sshconfig)
-                do {
-                    try await conn.connect()
-                    isAnyConnected = true
-                } catch {
-                    print("Connection pool connect error: \(error)")
-                }
-            } else {
-                isAnyConnected = true
-            }
-        }
-        return isAnyConnected
+        return true
     }
     
     public override func logout() async {
@@ -1203,6 +1214,17 @@ public class SftpStorage: NetworkStorage {
                     }
                 } catch {
                     print("Failed to list directory: \(error.localizedDescription)")
+                    // a connection that went stale (e.g. in the background) fails once and is disconnected:
+                    // try again, which connects anew. Errors that would only repeat are not retried.
+                    switch error {
+                    case SSHError.connectError, SSHError.authError, SSHError.keyError:
+                        break
+                    case SSHError.sftpError(let code) where code == 2 || code == 3:
+                        // SSH_FX_NO_SUCH_FILE, SSH_FX_PERMISSION_DENIED
+                        break
+                    default:
+                        throw RetryError.Retry
+                    }
                 }
             })
         }
@@ -1504,19 +1526,43 @@ public class RemoteSftpStream: SlotStream {
     
     actor Handle {
         let connection: SftpConnection
-        let handle: SftpFileHandle
+        let path: String
+        var handle: SftpFileHandle?
+        var closed = false
         
-        init(connection: SftpConnection, path: String) async throws {
+        init(connection: SftpConnection, path: String) async {
             self.connection = connection
-            self.handle = try await connection.openFile(path: path)
+            self.path = path
+            self.handle = try? await connection.openFile(path: path)
         }
         
         func read(offset: UInt64, length: Int) async throws -> Data {
-            try await connection.readFileChunk(file: handle, offset: offset, length: length)
+            if let handle {
+                do {
+                    return try await connection.readFileChunk(file: handle, offset: offset, length: length)
+                }
+                catch {
+                    // after a reconnect the handle belongs to the old session: open the file again once
+                    await connection.closeFile(handle)
+                    self.handle = nil
+                }
+            }
+            guard !closed else { throw SSHError.readError }
+            let newHandle = try await connection.openFile(path: path)
+            if closed {
+                await connection.closeFile(newHandle)
+                throw SSHError.readError
+            }
+            handle = newHandle
+            return try await connection.readFileChunk(file: newHandle, offset: offset, length: length)
         }
         
         func close() async {
-            await connection.closeFile(handle)
+            closed = true
+            if let handle {
+                await connection.closeFile(handle)
+            }
+            handle = nil
         }
     }
     var handles: [Handle] = []
@@ -1525,9 +1571,8 @@ public class RemoteSftpStream: SlotStream {
     init(remote: SftpRemoteItem) async {
         self.remote = remote
         for _ in 0..<4 {
-            if let h = try? await Handle(connection: remote.remoteStorage.getConnection(), path: remote.id) {
-                handles.append(h)
-            }
+            // kept even if the open failed: read() opens the file again
+            await handles.append(Handle(connection: remote.remoteStorage.getConnection(), path: remote.id))
         }
         await super.init(size: remote.size)
     }

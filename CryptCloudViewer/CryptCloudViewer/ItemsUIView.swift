@@ -45,6 +45,8 @@ struct ItemsUIView: View {
         }
     }
     @State var isLoading = false
+    // casting: the cast overlay shows the spinner, this only blocks double taps
+    @State var isCastLoading = false
 
     @State var downloading = false
     @State var uploading = false
@@ -212,17 +214,33 @@ struct ItemsUIView: View {
                                 }
                                 .contentShape(Rectangle())
                                 .onTapGesture {
+                                    var passStorages: [String] = []
+                                    var passFileids: [String] = []
+                                    if UserDefaults.standard.bool(forKey: "tapPlaySingle") {
+                                        passStorages.append(item.storage ?? "")
+                                        passFileids.append(item.id ?? "")
+                                    }
+                                    else {
+                                        for item in searchedItems {
+                                            if !item.folder, !item.hasSubitems {
+                                                passStorages.append(item.storage ?? "")
+                                                passFileids.append(item.id ?? "")
+                                            }
+                                        }
+                                    }
+                                    let idx = Array(zip(passStorages, passFileids)).firstIndex(where: { $0 == (item.storage ?? "") && $1 == (item.id ?? "") }) ?? 0
                                     if Converter.IsCasting() {
-                                        isLoading = true
+                                        if isLoading || isCastLoading { return }
+                                        isCastLoading = true
                                         Task {
                                             defer {
-                                                isLoading = false
+                                                isCastLoading = false
                                             }
-                                            await playConverter(storages: [storage], fileids: [item.id ?? ""])
+                                            await playConverter(storages: passStorages, fileids: passFileids, initIdx: idx)
                                         }
                                     }
                                     else {
-                                        env.path.append(HomePath.open(storages: [storage], fileids: [item.id ?? ""], playlist: false))
+                                        env.path.append(HomePath.open(storages: passStorages, fileids: passFileids, idx: idx, playlist: false))
                                     }
                                 }
                                 .onLongPressGesture(minimumDuration: 1.0) {
@@ -406,24 +424,24 @@ struct ItemsUIView: View {
                             var storages: [String] = []
                             var fileids: [String] = []
                             for item in searchedItems {
-                                if !item.folder {
+                                if !item.folder, !item.hasSubitems {
                                     storages.append(item.storage ?? "")
                                     fileids.append(item.id ?? "")
                                 }
                             }
                             if storages.isEmpty { return }
                             if Converter.IsCasting() {
-                                if isLoading { return }
-                                isLoading = true
+                                if isLoading || isCastLoading { return }
+                                isCastLoading = true
                                 Task {
                                     defer {
-                                        isLoading = false
+                                        isCastLoading = false
                                     }
-                                    await playConverter(storages: storages, fileids: fileids)
+                                    await playConverter(storages: storages, fileids: fileids, initIdx: 0)
                                 }
                             }
                             else {
-                                env.path.append(.open(storages: storages, fileids: fileids, playlist: false))
+                                env.path.append(.open(storages: storages, fileids: fileids, idx: -1, playlist: false))
                             }
                         } label: {
                             Image("playall").renderingMode(.template)
@@ -435,24 +453,24 @@ struct ItemsUIView: View {
                             var storages: [String] = []
                             var fileids: [String] = []
                             for item in searchedItems {
-                                if !item.folder {
+                                if !item.folder, !item.hasSubitems {
                                     storages.append(item.storage ?? "")
                                     fileids.append(item.id ?? "")
                                 }
                             }
                             if storages.isEmpty { return }
                             if Converter.IsCasting() {
-                                if isLoading { return }
-                                isLoading = true
+                                if isLoading || isCastLoading { return }
+                                isCastLoading = true
                                 Task {
                                     defer {
-                                        isLoading = false
+                                        isCastLoading = false
                                     }
-                                    await playConverter(storages: storages, fileids: fileids)
+                                    await playConverter(storages: storages, fileids: fileids, initIdx: 0)
                                 }
                             }
                             else {
-                                env.path.append(.open(storages: storages, fileids: fileids, playlist: false))
+                                env.path.append(.open(storages: storages, fileids: fileids, idx: -1, playlist: false))
                             }
                         } label: {
                             Image("playall").renderingMode(.template)

@@ -1169,7 +1169,7 @@ public class CryptRclone: ChildStorage {
         var chunkNo = 0
         var len = 0
         repeat {
-            len = input.read(&buffer, maxLength: buffer.count)
+            len = input.readFully(&buffer, maxLength: buffer.count)
             if len < 0 {
                 print(input.streamError ?? "")
                 return nil
@@ -1253,12 +1253,14 @@ public class RemoteCryptRcloneStream: SlotStream {
             await super.fillHeader()
             return
         }
-        if !remote.remoteStorage.fileMagic.elementsEqual(data.prefix(remote.remoteStorage.fileMagic.count)) {
+        guard data.count >= remote.remoteStorage.fileMagic.count + nonce.count,
+              remote.remoteStorage.fileMagic.elementsEqual(data.prefix(remote.remoteStorage.fileMagic.count)) else {
             print("error on header check")
-            await super.fillHeader()
             await setError()
+            await super.fillHeader()
+            return
         }
-        nonce.replaceSubrange(0..<nonce.count, with: data.dropFirst(remote.remoteStorage.fileMagic.count))
+        nonce.replaceSubrange(0..<nonce.count, with: data.dropFirst(remote.remoteStorage.fileMagic.count).prefix(nonce.count))
         await super.fillHeader()
     }
     

@@ -85,6 +85,7 @@
 		BEEE31332EDB5A1F00760308 /* FilenStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilenStorage.swift; sourceTree = "<group>"; };
 		BEEF7BFB2ECA735C000F6F3E /* cache.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = cache.xcdatamodel; sourceTree = "<group>"; };
 		BEEF7BFE2ECA74B5000F6F3E /* playmark.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = playmark.xcdatamodel; sourceTree = "<group>"; };
+		BEEF7BFE2ECA74B5000F6F40 /* playmark 2.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "playmark 2.xcdatamodel"; sourceTree = "<group>"; };
 		BEEF7C002ECA7544000F6F3E /* PlayMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayMark.swift; sourceTree = "<group>"; };
 		BEEF7C032ECA7670000F6F3E /* remote.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = remote.xcdatamodel; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -595,8 +596,9 @@
 			isa = XCVersionGroup;
 			children = (
 				BEEF7BFE2ECA74B5000F6F3E /* playmark.xcdatamodel */,
+				BEEF7BFE2ECA74B5000F6F40 /* playmark 2.xcdatamodel */,
 			);
-			currentVersion = BEEF7BFE2ECA74B5000F6F3E /* playmark.xcdatamodel */;
+			currentVersion = BEEF7BFE2ECA74B5000F6F40 /* playmark 2.xcdatamodel */;
 			path = playmark.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;

@@ -57,6 +57,7 @@ struct PdfShowUIView: View {
     @State var isLoading = false
     @State var model = PDFViewModel()
     @State var displayMode: PDFDisplayMode = .singlePageContinuous
+    @State var viewWidth: CGFloat = 0
     @State var searchText = ""
     @State var isSearching = false
     @State var countOfSelections = 0
@@ -84,10 +85,21 @@ struct PdfShowUIView: View {
         currentSelection = countOfSelections > 0 ? 0 : -1
     }
     
+    var thumbnailWidth: CGFloat {
+        // 前後ページボタンがある場合はその分を空ける
+        let reserved: CGFloat = (displayMode == .singlePage || displayMode == .twoUp) ? 160 : 60
+        return max(viewWidth - reserved, 100)
+    }
+
     @ViewBuilder
     var pdfView: some View {
         if let document {
             PDFViewRepresentable(document: document, model: model)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { newValue in
+                    viewWidth = newValue
+                }
                 .toolbar {
                     if countOfSelections > 0 {
                         ToolbarItem(placement: .automatic) {
@@ -168,6 +180,7 @@ struct PdfShowUIView: View {
                     }
                     ToolbarItem(placement: .bottomBar) {
                         PDFThumbnailViewRepresentable(model: model)
+                            .frame(width: thumbnailWidth, height: 44)
                     }
                     if displayMode == .singlePage || displayMode == .twoUp {
                         ToolbarItem(placement: .bottomBar) {

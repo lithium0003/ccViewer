@@ -1,16 +1,8 @@
-//
-//  player_base.cpp
-//  fftest
-//
-//  Created by rei8 on 2019/10/18.
-//  Copyright © 2019 lithium03. All rights reserved.
-//
-
 #include "player_base.hpp"
 
-AVPacket flush_pkt = { 0 };
-AVPacket eof_pkt = { 0 };
-AVPacket abort_pkt = { 0 };
+AVPacket flush_pkt = { };
+AVPacket eof_pkt = { };
+AVPacket abort_pkt = { };
 
 extern char *FLUSH_STR;
 extern char *EOF_STR;
@@ -38,6 +30,7 @@ void freeParam(struct stream_param * param)
     if(!param) return;
     auto player = (Player *)param->player;
     param->player = nullptr;
+    param->stream = nullptr;
     player->param = nullptr;
     delete player;
 }
@@ -113,7 +106,6 @@ void pausePlayer(struct stream_param * param, int state)
     player->set_pause(state == 1);
 }
 
-
 int decode_thread(struct stream_param *stream);
 int video_thread(Player *is);
 int video_present_thread(Player *is);
@@ -152,7 +144,7 @@ void Player::Quit()
 {
     if(!param) return;
     quit = true;
-    clear_soundbufer();
+    clear_soundbuffer();
     {
         std::unique_lock<std::mutex> lk(video.pictq_mutex);
         video.pictq_cond.notify_one();
@@ -169,7 +161,7 @@ void Player::Quit()
         av_log(NULL, AV_LOG_INFO, "subtitle abort.\n");
         subtitle.subtitleq.AbortQueue();
     }
-    av_usleep(100*1000);
+    av_usleep(15*1000);
 }
 
 bool Player::IsQuit(bool pure)
@@ -206,7 +198,6 @@ int decode_thread(struct stream_param *stream)
 {
     av_log(NULL, AV_LOG_INFO, "decode_thread start\n");
 
-restart:
     Player *player = (Player *)stream->player;
     player->ret = -1;
     player->video.video_eof = false;
@@ -221,15 +212,14 @@ restart:
     player->video.video_clock_start = std::nan("");
     player->video.video_clock = std::nan("");
     player->video.frame_last_pts = std::nan("");
-    player->video.frame_last_delay = 10e-3;
     player->video.frame_last_clock = std::nan("");
     player->video.frame_pts_offset = 0;
     player->video.frame_prev_pts = std::nan("");
-    
+
     int video_index = -1;
     int audio_index = -1;
     int subtitle_index = -1;
-    
+
     player->video.videoStream = -1;
     player->audio.audioStream = -1;
     player->subtitle.subtitleStream = -1;
@@ -237,19 +227,20 @@ restart:
     player->pFormatCtx = avformat_alloc_context();
     unsigned char *buffer = (unsigned char *)av_malloc(32*1024);
     AVIOContext *pIoCtx = avio_alloc_context(
-                                             buffer,
-                                             32*1024,
-                                             0,
-                                             stream->stream,
-                                             stream->read_packet,
-                                             NULL,
-                                             stream->seek
-                                             );
-    AVPacket packet = { 0 }, *inpkt = &packet;
-    bool error = false;
+            buffer,
+            32*1024,
+            0,
+            stream->stream,
+            stream->read_packet,
+            NULL,
+            stream->seek
+    );
+    AVPacket packet = { }, *inpkt = &packet;
+    // true when the input gave up reading (network lost etc.), not at the normal end of file
+    bool io_error = false;
     player->pFormatCtx->pb = pIoCtx;
-    char *filename = stream->name;
-    
+    const char *filename = stream->name;
+
     av_log(NULL, AV_LOG_VERBOSE, "avformat_open_input()\n");
     // Open video file
     if (player->IsQuit() || avformat_open_input(&player->pFormatCtx, filename, NULL, NULL) != 0) {
@@ -257,35 +248,32 @@ restart:
         goto failed_open;
     }
 
-    player->pFormatCtx->max_analyze_duration = 20 * AV_TIME_BASE;
-    player->pFormatCtx->probesize = 200 * 1024 * 1024;
-
     av_log(NULL, AV_LOG_VERBOSE, "avformat_find_stream_info()\n");
     // Retrieve stream information
     if (player->IsQuit() || avformat_find_stream_info(player->pFormatCtx, NULL) < 0) {
         printf("avformat_find_stream_info() failed %s\n", filename);
         goto failed_run;
     }
-    
+
     if(player->IsQuit()) {
         goto failed_run;
     }
-    
+
     av_log(NULL, AV_LOG_VERBOSE, "av_dump_format()\n");
     // Dump information about file onto standard error
     av_dump_format(player->pFormatCtx, 0, filename, 0);
-    
+
     if(player->IsQuit()) {
         goto failed_run;
     }
-    
+
     for(unsigned int stream_index = 0; stream_index<player->pFormatCtx->nb_streams; stream_index++)
         player->pFormatCtx->streams[stream_index]->discard = AVDISCARD_ALL;
 
     if(player->IsQuit()) {
         goto failed_run;
     }
-    
+
     av_log(NULL, AV_LOG_VERBOSE, "av_find_best_stream()\n");
     // Find the first video and audio stream
     video_index = av_find_best_stream(player->pFormatCtx, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
@@ -307,7 +295,7 @@ restart:
     if(player->IsQuit()) {
         goto failed_run;
     }
-    
+
     player->sync_type = Player::sync_source::sync_audio;
     if (player->video.videoStream < 0 || player->audio.audioStream < 0) {
         if (player->video.videoStream < 0) {
@@ -327,7 +315,7 @@ restart:
 
     if(!player->video.video_eof)
         player->display_thread = std::thread(video_present_thread, player);
-    
+
     player->media_duration = stream->set_duration(stream->stream, player->get_duration());
     stream->wait_stop(stream->stream);
 
@@ -337,7 +325,7 @@ restart:
     else if (__builtin_isfinite(stream->partial_start)) {
         stream->initial_seek(stream->stream, stream->partial_start * player->media_duration);
     }
-    
+
     // main decode loop
     av_log(NULL, AV_LOG_INFO, "decode_thread read loop\n");
     for (;;) {
@@ -355,7 +343,7 @@ restart:
                 stream->skip_media(stream->stream, 1);
                 continue;
             }
-            
+
             // next chapter
             int64_t pos = (int64_t)(player->get_master_clock() * AV_TIME_BASE);
             /* find the current chapter */
@@ -367,7 +355,7 @@ restart:
                     break;
                 }
             }
-            i++;
+            i += (int)player->seek_pos;
             i = FFMAX(i, 0);
             if (i >= player->pFormatCtx->nb_chapters) {
                 player->seek_req_type = Player::seek_type_none;
@@ -383,12 +371,13 @@ restart:
         if(player->seek_req_type == Player::seek_type_prev) {
             // if no chapter, skip to start
             if(!player->pFormatCtx->nb_chapters) {
-                if (player->get_master_clock() < 1) {
+                if (player->get_master_clock() < 10) {
                     player->seek_req_type = Player::seek_type_none;
                     player->seek_pos = AV_NOPTS_VALUE;
                     stream->wait_stop(stream->stream);
                     av_log(NULL, AV_LOG_INFO, "media, prev\n");
                     stream->skip_media(stream->stream, -1);
+                    continue;
                 }
                 else {
                     av_log(NULL, AV_LOG_INFO, "go back to start\n");
@@ -397,7 +386,7 @@ restart:
                     continue;
                 }
             }
-            
+
             // previous chapter
             int64_t pos = (int64_t)((player->get_master_clock() - 5) * AV_TIME_BASE);
             /* find the current chapter */
@@ -408,9 +397,9 @@ restart:
                     break;
                 }
             }
-            i--;
+            i += (int)player->seek_pos;
             if(i < 0) {
-                if (player->get_master_clock() < 1) {
+                if (player->get_master_clock() < 10) {
                     player->seek_req_type = Player::seek_type_none;
                     player->seek_pos = AV_NOPTS_VALUE;
                     stream->wait_stop(stream->stream);
@@ -456,13 +445,18 @@ restart:
                     player->subtitle.subtitleq.flush();
                 }
                 player->video.pictq_active_serial = player->subtitle.subpictq_active_serial = av_gettime();
-                player->clear_soundbufer();
+                player->clear_soundbuffer();
+                if(!player->video.video_fin) {
+                    player->seek_done = av_gettime();
+                }
             }
             player->prev_video_pts = std::nan("");
             player->prev_sound_pts = std::nan("");
             player->seek_req_type = Player::seek_type_none;
             player->seek_pos = AV_NOPTS_VALUE;
-            stream->wait_stop(stream->stream);
+            if(player->seek_done == AV_NOPTS_VALUE) {
+                stream->wait_stop(stream->stream);
+            }
             continue;
         }
         if (player->seek_req_type == Player::seek_type_pos) {
@@ -496,7 +490,10 @@ restart:
                     player->subtitle.subtitleq.flush();
                 }
                 player->video.pictq_active_serial = player->subtitle.subpictq_active_serial = av_gettime();
-                player->clear_soundbufer();
+                player->clear_soundbuffer();
+                if(!player->video.video_fin) {
+                    player->seek_done = av_gettime();
+                }
                 player->anchor_sound_offset = (double)(seek_time) * av_q2d(AV_TIME_BASE_Q);
                 player->anchor_video_offset = (double)(seek_time) * av_q2d(AV_TIME_BASE_Q);
                 player->anchor_sound_pts = std::nan("");
@@ -506,7 +503,9 @@ restart:
             player->prev_sound_pts = std::nan("");
             player->seek_req_type = Player::seek_type_none;
             player->seek_pos = AV_NOPTS_VALUE;
-            stream->wait_stop(stream->stream);
+            if(player->seek_done == AV_NOPTS_VALUE) {
+                stream->wait_stop(stream->stream);
+            }
             continue;
         }
 
@@ -521,42 +520,49 @@ restart:
             av_packet_unref(inpkt);
             if (ret1 == AVERROR(EAGAIN))
                 continue;
-            if ((ret1 == AVERROR_EOF) || (ret1 = AVERROR(EIO))) {
-                if (error || player->pFormatCtx->pb->eof_reached) {
-                    if (ret1 == AVERROR_EOF) {
-                        av_log(NULL, AV_LOG_INFO, "decoder EOF\n");
-                    }
-                    else {
-                        av_log(NULL, AV_LOG_INFO, "decoder I/O Error\n");
-                    }
-                    if (player->video.videoStream >= 0) {
-                        av_log(NULL, AV_LOG_INFO, "video EOF request\n");
-                        player->video.videoq.putEOF();
-                    }
-                    if (player->audio.audioStream >= 0) {
-                        av_log(NULL, AV_LOG_INFO, "audio EOF request\n");
-                        player->audio.audioq.putEOF();
-                    }
-                    if (player->subtitle.subtitleStream >= 0) {
-                        av_log(NULL, AV_LOG_INFO, "subtitle EOF request\n");
-                        player->subtitle.subtitleq.putEOF();
-                    }
-                    
-                    while (!(player->IsQuit() || player->seek_req_type != Player::seek_type_none)) {
-                        av_usleep(100*1000);
-                    }
-                    
-                    if (player->seek_req_type != Player::seek_type_none) continue;
-                    break;
+            // same as ffplay: decide by the state of the input, not by the error value.
+            // read_packet returns AVERROR_EXIT when it gives up, which sets pb->error and eof_reached.
+            AVIOContext *pb = player->pFormatCtx->pb;
+            if (ret1 == AVERROR_EOF || (pb && (avio_feof(pb) || pb->error))) {
+                if (pb && pb->error && !player->IsQuit()) {
+                    io_error = true;
+                    av_log(NULL, AV_LOG_INFO, "decoder I/O Error\n");
                 }
-                error = true;
+                else {
+                    av_log(NULL, AV_LOG_INFO, "decoder EOF\n");
+                }
+                if (player->video.videoStream >= 0) {
+                    av_log(NULL, AV_LOG_INFO, "video EOF request\n");
+                    player->video.videoq.putEOF();
+                }
+                if (player->audio.audioStream >= 0) {
+                    av_log(NULL, AV_LOG_INFO, "audio EOF request\n");
+                    player->audio.audioq.putEOF();
+                }
+                if (player->subtitle.subtitleStream >= 0) {
+                    av_log(NULL, AV_LOG_INFO, "subtitle EOF request\n");
+                    player->subtitle.subtitleq.putEOF();
+                }
+
+                while (!(player->IsQuit() || player->seek_req_type != Player::seek_type_none)) {
+                    av_usleep(15*1000);
+                }
+
+                if (player->seek_req_type != Player::seek_type_none) continue;
+                break;
             }
+            // other errors (a broken packet etc.) are temporary: keep reading
             char buf[AV_ERROR_MAX_STRING_SIZE];
             char *errstr = av_make_error_string(buf, AV_ERROR_MAX_STRING_SIZE, ret1);
             av_log(NULL, AV_LOG_ERROR, "error av_read_frame() %d %s\n", ret1, errstr);
+            av_usleep(10*1000);
             continue;
         }
-        error = false;
+        if (io_error) {
+            // read again after a seek: the input has recovered
+            io_error = false;
+            player->pFormatCtx->pb->error = 0;
+        }
         inpkt->time_base = player->pFormatCtx->streams[inpkt->stream_index]->time_base;
         if (!__builtin_isfinite(player->master_clock_offset)) {
             player->master_clock_start = av_gettime();
@@ -577,15 +583,16 @@ restart:
     av_log(NULL, AV_LOG_INFO, "decode_thread read loop end\n");
     /* all done - wait for it */
     while (!player->IsQuit(true)) {
-        av_usleep(100*1000);
+        av_usleep(15*1000);
     }
-    
-finish:
+
+    finish:
     av_log(NULL, AV_LOG_INFO, "decode_thread end\n");
-    player->ret = 0;
-failed_run:
+    // -2: the input gave up in the middle (the caller resumes from the current position)
+    player->ret = io_error ? -2 : 0;
+    failed_run:
     avformat_close_input(&player->pFormatCtx);
-failed_open:
+    failed_open:
     av_freep(&pIoCtx);
     return player->ret;
 }
@@ -595,7 +602,7 @@ int Player::stream_component_open(int stream_index)
     std::shared_ptr<AVCodecContext> codecCtx;
     const AVCodec *codec;
     struct stream_param *p = (struct stream_param *)param;
-    
+
     if (stream_index < 0 || (unsigned)stream_index >= pFormatCtx->nb_streams) {
         return -1;
     }
@@ -621,15 +628,11 @@ int Player::stream_component_open(int stream_index)
         }
         else {
             av_dict_set_int(&opts, "sub_type", SUBTITLE_BITMAP, 0);
-            av_dict_set(&opts, "font", "monospace", 0);
-            av_dict_set_int(&opts, "replace_msz_ascii", 0, 0);
-            av_dict_set_int(&opts, "replace_msz_japanese", 0, 0);
-            av_dict_set_int(&opts, "replace_msz_glyph", 0, 0);
         }
     }
     if (codecCtx->codec_id == AV_CODEC_ID_DVD_SUBTITLE && codecCtx->extradata_size == 0) {
         av_log(NULL, AV_LOG_INFO, "DVD Subtitle extradata is empty. Injecting fallback palette.\n");
-        
+
         if(p->paletteStr && strlen(p->paletteStr) > 0) {
             int pal_len = (int)strlen(p->paletteStr);
             codecCtx->extradata = (uint8_t *)av_mallocz(pal_len + AV_INPUT_BUFFER_PADDING_SIZE);
@@ -640,11 +643,11 @@ int Player::stream_component_open(int stream_index)
         }
         else {
             const char *fallback_pal =
-                "palette: "
-                "000000, ffffff, 000000, 7f7f7f, "
-                "000000, ffffff, 000000, 7f7f7f, "
-                "000000, ffffff, 000000, 7f7f7f, "
-                "000000, ffffff, 000000, 7f7f7f";
+                    "palette: "
+                    "000000, ffffff, 000000, 7f7f7f, "
+                    "000000, ffffff, 000000, 7f7f7f, "
+                    "000000, ffffff, 000000, 7f7f7f, "
+                    "000000, ffffff, 000000, 7f7f7f";
 
             int pal_len = (int)strlen(fallback_pal);
             codecCtx->extradata = (uint8_t *)av_mallocz(pal_len + AV_INPUT_BUFFER_PADDING_SIZE);
@@ -663,7 +666,7 @@ int Player::stream_component_open(int stream_index)
 
     AVDictionaryEntry *lang = av_dict_get(pFormatCtx->streams[stream_index]->metadata, "language", NULL,0);
     pFormatCtx->streams[stream_index]->discard = AVDISCARD_DEFAULT;
-    
+
     switch (codecCtx->codec_type) {
         case AVMEDIA_TYPE_AUDIO:
             audio.audioStream = stream_index;
@@ -692,34 +695,28 @@ int Player::stream_component_open(int stream_index)
             else {
                 video.language = "";
             }
-            
+
             video.video_clock_start = std::nan("");
             video.video_clock = std::nan("");
             video.frame_last_pts = std::nan("");
-            video.frame_last_delay = 10e-3;
             video.frame_last_clock = std::nan("");
             video.frame_pts_offset = 0;
             video.frame_prev_pts = std::nan("");
-        {
-            video.video_SAR = codecCtx->sample_aspect_ratio;
-            double aspect_ratio = av_q2d(codecCtx->sample_aspect_ratio);
-            if (aspect_ratio <= 0.0) {
-                aspect_ratio = 1;
+            {
+                video.video_SAR = codecCtx->sample_aspect_ratio;
+                double aspect_ratio = av_q2d(codecCtx->sample_aspect_ratio);
+                if (aspect_ratio <= 0.0) {
+                    aspect_ratio = 1;
+                }
+                video.video_srcheight = codecCtx->height;
+                video.video_srcwidth = codecCtx->width;
             }
-            video.video_aspect = aspect_ratio;
-
-            video.video_height = codecCtx->height;
-            video.video_width = ((int)rint(codecCtx->width * aspect_ratio)) & ~1;
-            video.video_srcheight = codecCtx->height;
-            video.video_srcwidth = codecCtx->width;
-        }
             video.video_eof = false;
             video.video_ctx = std::move(codecCtx);
             video_thread = std::thread(::video_thread, this);
             break;
         case AVMEDIA_TYPE_SUBTITLE:
             subtitle.subtitleStream = stream_index;
-            subtitle.subtitle_st = pFormatCtx->streams[stream_index];
             subtitle.subtitle_ctx = std::move(codecCtx);
             if(lang) {
                 subtitle.language = lang->value;
@@ -739,20 +736,20 @@ int Player::stream_component_open(int stream_index)
 void Player::stream_component_close(int stream_index)
 {
     AVFormatContext *ic = pFormatCtx;
-    
+
     if (stream_index < 0 || (unsigned int)stream_index >= ic->nb_streams)
         return;
-    
+
     AVCodecParameters *codecpar = ic->streams[stream_index]->codecpar;
-    
+
     switch (codecpar->codec_type) {
         case AVMEDIA_TYPE_AUDIO:
             audio.audioq.AbortQueue();
-            clear_soundbufer();
+            clear_soundbuffer();
             if(audio_thread.joinable())
                 audio_thread.join();
             audio.audioq.clear();
-            clear_soundbufer();
+            clear_soundbuffer();
             break;
         case AVMEDIA_TYPE_VIDEO:
             video.videoq.AbortQueue();
@@ -776,7 +773,7 @@ void Player::stream_component_close(int stream_index)
         default:
             break;
     }
-    
+
     ic->streams[stream_index]->discard = AVDISCARD_ALL;
     switch (codecpar->codec_type) {
         case AVMEDIA_TYPE_AUDIO:
@@ -788,7 +785,6 @@ void Player::stream_component_close(int stream_index)
             video.videoStream = -1;
             break;
         case AVMEDIA_TYPE_SUBTITLE:
-            subtitle.subtitle_st = NULL;
             subtitle.subtitleStream = -1;
             break;
         default:
@@ -798,8 +794,8 @@ void Player::stream_component_close(int stream_index)
 
 
 struct AVDictionary {
-     int count;
-     AVDictionaryEntry *elems;
+    int count;
+    AVDictionaryEntry *elems;
 };
 
 bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **filt_out, AVFrame *frame, AVFilterGraph *graph)
@@ -810,7 +806,7 @@ bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **
     AVBufferSrcParameters *par = av_buffersrc_parameters_alloc();
     if (!par)
         return false;
-    
+
     *filt_in = avfilter_graph_alloc_filter(graph, avfilter_get_by_name("buffer"), "buffer");
     if(!*filt_in) {
         av_freep(&par);
@@ -828,7 +824,7 @@ bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **
     par->alpha_mode          = frame->alpha_mode;
     par->frame_rate          = fr;
     par->hw_frames_ctx       = frame->hw_frames_ctx;
-    
+
     if(av_buffersrc_parameters_set(*filt_in, par) < 0) {
         av_freep(&par);
         return false;
@@ -839,16 +835,25 @@ bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **
         return false;
     }
     av_freep(&par);
+    
+    *filt_out = avfilter_graph_alloc_filter(graph, avfilter_get_by_name("buffersink"), "buffersink");
+    if (!*filt_out) {
+        av_log(NULL, AV_LOG_ERROR, "Cannot create buffer sink\n");
+        return false;
+    }
 
-    if (avfilter_graph_create_filter(
-                                     filt_out,
-                                     avfilter_get_by_name("buffersink"),
-                                     "buffersink",
-                                     NULL,
-                                     NULL,
-                                     graph
-                                     ) < 0)
-    {
+    enum AVPixelFormat pix_fmts[] = { AV_PIX_FMT_YUV420P };
+    av_opt_set_array(
+            *filt_out,
+            "pixel_formats",
+            AV_OPT_SEARCH_CHILDREN,
+            0,
+            1,
+            AV_OPT_TYPE_PIXEL_FMT,
+            pix_fmts
+    );
+    if (avfilter_init_dict(*filt_out, NULL) < 0) {
+        av_log(NULL, AV_LOG_ERROR, "Cannot initialize buffer sink\n");
         return false;
     }
 
@@ -857,13 +862,13 @@ bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **
         AVFilterContext *filt_download = NULL;
         snprintf(args, sizeof(args), "");
         if (avfilter_graph_create_filter(
-                                         &filt_download,
-                                         avfilter_get_by_name("hwdownload"),
-                                         "hwdownload",
-                                         args,
-                                         NULL,
-                                         graph
-                                         ) < 0)
+                &filt_download,
+                avfilter_get_by_name("hwdownload"),
+                "hwdownload",
+                args,
+                NULL,
+                graph
+        ) < 0)
         {
             return false;
         }
@@ -872,17 +877,17 @@ bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **
             return false;
         }
         filt_input = filt_download;
-        
+
         AVFilterContext *filt_format = NULL;
         snprintf(args, sizeof(args), "pix_fmts=nv12");
         if (avfilter_graph_create_filter(
-                                         &filt_format,
-                                         avfilter_get_by_name("format"),
-                                         "format",
-                                         args,
-                                         NULL,
-                                         graph
-                                         ) < 0)
+                &filt_format,
+                avfilter_get_by_name("format"),
+                "format",
+                args,
+                NULL,
+                graph
+        ) < 0)
         {
             return false;
         }
@@ -892,16 +897,16 @@ bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **
         }
         filt_input = filt_format;
     }
-    if (video.deinterlace) {
-        snprintf(args, sizeof(args), "mode=0:parity=-1:deint=1");
+    if (video.deinterlace && playback_rate <= 1.2) {
+        snprintf(args, sizeof(args), "mode=send_frame:parity=auto:deint=all");
         if (avfilter_graph_create_filter(
-                                         &filt_deint,
-                                         avfilter_get_by_name("bwdif"),
-                                         "deinterlace",
-                                         args,
-                                         NULL,
-                                         graph
-                                         ) < 0)
+                &filt_deint,
+                avfilter_get_by_name("bwdif"),
+                "deinterlace",
+                args,
+                NULL,
+                graph
+        ) < 0)
         {
             return false;
         }
@@ -910,6 +915,70 @@ bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **
             return false;
         }
         filt_input = filt_deint;
+    }
+
+    // apply the display matrix (rotation / flip) like ffplay's autorotate
+    {
+        const int32_t *displaymatrix = NULL;
+        const AVFrameSideData *sd = av_frame_get_side_data(frame, AV_FRAME_DATA_DISPLAYMATRIX);
+        if (sd) {
+            displaymatrix = (const int32_t *)sd->data;
+        }
+        if (!displaymatrix) {
+            const AVPacketSideData *psd = av_packet_side_data_get(video.video_st->codecpar->coded_side_data,
+                                                                  video.video_st->codecpar->nb_coded_side_data,
+                                                                  AV_PKT_DATA_DISPLAYMATRIX);
+            if (psd) {
+                displaymatrix = (const int32_t *)psd->data;
+            }
+        }
+        double theta = 0;
+        if (displaymatrix) {
+            theta = -round(av_display_rotation_get(displaymatrix));
+            if (std::isnan(theta)) theta = 0;
+        }
+        theta -= 360 * floor(theta / 360 + 0.9 / 360);
+
+        auto insert_filter = [&](const char *name, const char *fargs) -> bool {
+            AVFilterContext *filt = NULL;
+            if (avfilter_graph_create_filter(&filt, avfilter_get_by_name(name), name, fargs, NULL, graph) < 0) {
+                av_log(NULL, AV_LOG_ERROR, "Cannot create %s filter\n", name);
+                return false;
+            }
+            if (avfilter_link(filt_input, 0, filt, 0) != 0) {
+                return false;
+            }
+            filt_input = filt;
+            return true;
+        };
+
+        if (displaymatrix) {
+            av_log(NULL, AV_LOG_INFO, "video rotation %f\n", theta);
+            bool ok = true;
+            if (fabs(theta - 90) < 1.0) {
+                ok = insert_filter("transpose", displaymatrix[3] > 0 ? "cclock_flip" : "clock");
+            }
+            else if (fabs(theta - 180) < 1.0) {
+                if (displaymatrix[0] < 0)
+                    ok = ok && insert_filter("hflip", NULL);
+                if (displaymatrix[4] < 0)
+                    ok = ok && insert_filter("vflip", NULL);
+            }
+            else if (fabs(theta - 270) < 1.0) {
+                ok = insert_filter("transpose", displaymatrix[3] < 0 ? "clock_flip" : "cclock");
+            }
+            else if (fabs(theta) > 1.0) {
+                char rotate_buf[64];
+                snprintf(rotate_buf, sizeof(rotate_buf), "%f*PI/180", theta);
+                ok = insert_filter("rotate", rotate_buf);
+            }
+            else if (displaymatrix[4] < 0) {
+                ok = insert_filter("vflip", NULL);
+            }
+            if (!ok) {
+                return false;
+            }
+        }
     }
 
     AVFilterContext *filt_setpts = NULL;
@@ -922,7 +991,7 @@ bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **
         return false;
     }
     filt_input = filt_setpts;
-    
+
     if (avfilter_link(filt_input, 0, *filt_out, 0) != 0)
     {
         return false;
@@ -933,7 +1002,7 @@ bool Player::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext **
 double Player::synchronize_video(AVFrame *src_frame, double pts, double frametime)
 {
     double frame_delay;
-    
+
     if (__builtin_isfinite(pts)) {
         /* if we have pts, set video clock to it */
         video.video_clock = pts;
@@ -964,7 +1033,7 @@ int video_thread(Player *is)
     AVRational timebase = AV_TIME_BASE_Q;
     int64_t prevframe_pts = AV_NOPTS_VALUE;
     double last_playback_rate = 1.0;
-    
+
     switch (is->video.video_ctx->codec_id)
     {
         case AV_CODEC_ID_MJPEG:
@@ -976,12 +1045,18 @@ int video_thread(Player *is)
             is->video.deinterlace = true;
             break;
     }
-    
+
     av_log(NULL, AV_LOG_INFO, "video_thread read loop\n");
     std::deque<double> lastpts;
     double pts;
     double prevpts = std::nan("");
     while (true) {
+        if (is->playback_rate > 2.0) {
+            video_ctx->skip_frame = AVDISCARD_BIDIR;
+        } else {
+            video_ctx->skip_frame = AVDISCARD_DEFAULT;
+        }
+
         if (is->video.video_eof) {
             while (is->video.videoq.get(inpkt, 1) == 0)
                 ;
@@ -994,7 +1069,7 @@ int video_thread(Player *is)
         }
         if (is->IsQuit())
             goto finish;
-        
+
         if(inpkt && inpkt->data) {
             if (strcmp((char *)inpkt->data, FLUSH_STR) == 0) {
                 av_log(NULL, AV_LOG_INFO, "video buffer flush\n");
@@ -1032,7 +1107,7 @@ int video_thread(Player *is)
                     av_log(NULL, AV_LOG_INFO, "video EOF\n");
                     inframe = NULL;
                 }
-                
+
                 if (inframe) {
                     if (frame.width != last_w ||
                         frame.height != last_h ||
@@ -1049,32 +1124,19 @@ int video_thread(Player *is)
                         last_format = (AVPixelFormat)frame.format;
                         last_serial = serial;
                         last_playback_rate = is->playback_rate;
+                        is->video.video_srcheight = is->video.video_ctx->height;
+                        is->video.video_srcwidth = is->video.video_ctx->width;
+                        is->video.video_SAR = is->video.video_ctx->sample_aspect_ratio;
                     }
                 }
-                
-                
+
+
                 if (inframe && av_buffersrc_write_frame(filt_in, inframe) < 0)
                     goto failed;
-                
+
                 if (inframe) av_frame_unref(inframe);
                 if (!filt_out) break;
                 while (av_buffersink_get_frame_flags(filt_out, inframe, 0) >= 0) {
-                    if (frame.width != is->video.video_srcwidth || frame.height != is->video.video_srcheight
-                        || frame.sample_aspect_ratio.den != is->video.video_SAR.den || frame.sample_aspect_ratio.num != is->video.video_SAR.num)
-                    {
-                        is->video.video_SAR = frame.sample_aspect_ratio;
-                        double aspect_ratio = av_q2d(frame.sample_aspect_ratio);
-                        if (aspect_ratio <= 0.0) {
-                            aspect_ratio = 1;
-                        }
-                        is->video.video_aspect = aspect_ratio;
-                        is->video.video_height = video_ctx->height;
-                        is->video.video_width = ((int)rint(video_ctx->width * aspect_ratio)) & ~1;
-
-                        is->video.video_srcheight = frame.height;
-                        is->video.video_srcwidth = frame.width;
-                    } //if src.size != frame.size
-
                     prevframe_pts = frame.pts;
 
                     int64_t pts_t;
@@ -1083,7 +1145,7 @@ int video_thread(Player *is)
                         pts = pts_t * av_q2d(timebase);
                         pts -= av_q2d(AV_TIME_BASE_Q) * ((is->pFormatCtx->start_time == AV_NOPTS_VALUE)? 0 : is->pFormatCtx->start_time);
                         //av_log(NULL, AV_LOG_INFO, "video time %f\n", pts);
-                        
+
                         if (!__builtin_isfinite(is->video.video_clock_start)) {
                             is->video.video_clock_start = pts;
                         }
@@ -1091,17 +1153,17 @@ int video_thread(Player *is)
                     else {
                         pts = std::nan("");
                     }
-                    
+
                     if (__builtin_isfinite(stream->play_duration) && is->sync_type == Player::sync_timer) {
                         if (pts - is->video.video_clock_start > stream->play_duration) {
                             is->Quit();
                         }
                     }
-                    
+
                     if (__builtin_isfinite(pts)) {
                         lastpts.push_back(pts);
                     }
-                    
+
                     if (fabs(prevpts - pts) < 1.0e-6) {
                         if (lastpts.size() > 1) {
                             double p = lastpts.front();
@@ -1111,7 +1173,7 @@ int video_thread(Player *is)
                                 p = i;
                             }
                             dpts /= (lastpts.size() - 1);
-                            
+
                             pts += dpts;
                         }
                     }
@@ -1119,7 +1181,7 @@ int video_thread(Player *is)
                         prevpts = pts;
                     if (lastpts.size() > 30)
                         lastpts.pop_front();
-                    
+
                     frame_rate = filt_out->inputs[0]->time_base;
                     pts = is->synchronize_video(inframe, pts, av_q2d(frame_rate));
                     if(is->sync_type != Player::sync_source::sync_audio || !is->audio.audio_fin) {
@@ -1130,12 +1192,12 @@ int video_thread(Player *is)
                     }
                     av_frame_unref(inframe);
                 } //while(av_buffersink_get_frame)
-                
+
                 if (!inframe) {
                     goto finish;
                 }
             } //while(avcodec_receive_frame)
-            
+
             av_frame_unref(&frame);
         } //if(avcodec_send_packet)
         else {
@@ -1146,10 +1208,10 @@ int video_thread(Player *is)
             is->video.video_eof = true;
         }
     }//while(true)
-failed:
+    failed:
     av_log(NULL, AV_LOG_INFO, "video_thread failed\n");
 
-finish:
+    finish:
     av_log(NULL, AV_LOG_INFO, "video_thread end\n");
     is->video.video_fin = true;
     return 0;
@@ -1157,7 +1219,6 @@ finish:
 
 int Player::queue_picture(AVFrame *pFrame, double pts)
 {
-    //printf("queue_picture:%f\n", pts);
     /* wait until we have space for a new pic */
     {
         std::unique_lock<std::mutex> lk(video.pictq_mutex);
@@ -1165,52 +1226,29 @@ int Player::queue_picture(AVFrame *pFrame, double pts)
     }
     if (IsQuit())
         return -1;
-    
+
     // windex is set to 0 initially
     VideoPicture *vp = &video.pictq[video.pictq_windex];
-    
-    int width = video.video_width;
-    int height = video.video_height;
-    
-    /* allocate or resize the buffer! */
-    if (!vp->allocated ||
-        vp->width != width ||
-        vp->height != height) {
-        
-        vp->Allocate(width, height);
-        if (IsQuit()) {
-            return -1;
-        }
-    }
 
-    /* We have a place to put our picture on the queue */
-    // Convert the image into YUV format that SDL uses
-    video.img_convert_ctx = sws_getCachedContext(video.img_convert_ctx,
-                                                 pFrame->width,
-                                                 pFrame->height,
-                                                 (AVPixelFormat)pFrame->format,
-                                                 video.video_width,
-                                                 video.video_height,
-                                                 AV_PIX_FMT_YUV420P,
-                                                 SWS_BICUBIC,
-                                                 NULL, NULL, NULL);
-    if(!video.img_convert_ctx) {
-        av_log(NULL, AV_LOG_FATAL, "Cannot initialize the conversion context\n");
+    av_frame_unref(vp->frame);
+    if (av_frame_ref(vp->frame, pFrame) < 0) {
         return -1;
     }
-    sws_scale(video.img_convert_ctx, pFrame->data,
-              pFrame->linesize, 0, pFrame->height,
-              vp->bmp.data, vp->bmp.linesize);
+
     vp->pts = pts;
     vp->serial = video.pictq_active_serial;
-    vp->width = video.video_width;
-    vp->height = video.video_height;
+    // use the filtered frame size (it differs from the decoder size when rotated)
+    vp->width = pFrame->width;
+    vp->height = pFrame->height;
 
-    /* now we inform our display thread that we have a pic ready */
+    double sar = av_q2d(pFrame->sample_aspect_ratio);
+    if (sar <= 0.0) sar = 1.0;
+    vp->aspect_ratio = (float)((pFrame->width * sar) / pFrame->height);
+
+    std::unique_lock<std::mutex> lk(video.pictq_mutex);
     if (++video.pictq_windex == VIDEO_PICTURE_QUEUE_SIZE) {
         video.pictq_windex = 0;
     }
-    std::unique_lock<std::mutex> lk(video.pictq_mutex);
     video.pictq_size++;
     return 0;
 }
@@ -1220,19 +1258,19 @@ int video_present_thread(Player *is)
     av_log(NULL, AV_LOG_INFO, "video_present_thread start\n");
     struct stream_param *param = (struct stream_param *)is->param;
     bool waiting = false;
-    
+
     while (!is->IsQuit()) {
         if (is->pause) {
             av_usleep(250*1000);
             continue;
         }
-        
+
         if (is->video.pictq_size == 0) {
             if(is->video.video_fin) {
                 break;
             }
             if(__builtin_isfinite(is->video.frame_last_pts)) {
-                if(!waiting && is->get_master_clock() - is->video.frame_last_pts > 5) {
+                if(!waiting && (double)av_gettime() / 1000000.0 - is->video.frame_last_tic > 1) {
                     waiting = true;
                     param->wait_start(param->stream);
                 }
@@ -1241,18 +1279,18 @@ int video_present_thread(Player *is)
                 waiting = true;
                 param->wait_start(param->stream);
             }
-            av_usleep(100*1000);
+            av_usleep(15*1000);
             continue;
         }
 
         VideoPicture *vp = &is->video.pictq[is->video.pictq_rindex];
         //printf("pts:%f\n", vp->pts);
-        if(!vp->allocated) {
+        if(!vp->frame || !vp->frame->data[0]) {
             if(!waiting) {
                 waiting = true;
                 param->wait_start(param->stream);
             }
-            av_usleep(100*1000);
+            av_usleep(15*1000);
             continue;
         }
         if (vp->serial < is->video.pictq_active_serial) {
@@ -1263,33 +1301,27 @@ int video_present_thread(Player *is)
             is->video.frame_pts_offset = 0;
             continue;
         }
-        if(!vp->allocated) {
+        if(!vp->frame || !vp->frame->data[0]) {
             if(!waiting) {
                 waiting = true;
                 param->wait_start(param->stream);
             }
-            av_usleep(100*1000);
+            av_usleep(15*1000);
             continue;
-        }
-
-        if(waiting && is->seek_req_type == Player::seek_type_none) {
-            waiting = false;
-            param->wait_stop(param->stream);
         }
 
         if (!__builtin_isfinite(is->get_master_clock())) {
-            av_usleep(100*1000);
+            av_usleep(15*1000);
             continue;
         }
-        
-        //printf("clock:%f prev:%f\n", is->get_master_clock(), is->video.frame_last_clock);
-        //printf("pts:%f prev:%f offset:%f\n", vp->pts, is->video.frame_last_pts, is->video.frame_pts_offset);
-        if(__builtin_isfinite(is->video.frame_prev_pts) && is->video.frame_prev_pts > vp->pts + 1) {
+
+        if(__builtin_isfinite(is->video.frame_prev_pts) && is->video.frame_prev_pts > vp->pts + 5 * std::max(1.0, is->playback_rate)) {
             is->video.frame_pts_offset = 0;
             is->video.frame_last_pts = std::nan("");
             is->video.frame_prev_pts = vp->pts;
             is->video.frame_last_clock = is->get_master_clock();
             is->video_display(vp);
+            is->video.frame_last_tic = (double)av_gettime() / 1000000.0;
             is->next_picture_queue();
             continue;
         }
@@ -1302,19 +1334,23 @@ int video_present_thread(Player *is)
         if(!__builtin_isfinite(is->video.frame_last_clock)) {
             is->video.frame_last_clock = is->get_master_clock();
         }
-        else if(is->video.frame_last_clock > is->get_master_clock() + 1) {
+        else if(is->video.frame_last_clock > is->get_master_clock() + 5 * std::max(1.0, is->playback_rate)) {
             is->video.frame_last_clock = is->get_master_clock();
             is->video.frame_pts_offset = -diff;
             is->video_display(vp);
+            is->video.frame_last_tic = (double)av_gettime() / 1000000.0;
             is->next_picture_queue();
             continue;
         }
         is->video.frame_last_clock = is->get_master_clock();
 
-        //printf("pts:%f diff:%f offset:%f\n", vp->pts, diff, is->video.frame_pts_offset);
         if (diff < 0) {
-            if(!__builtin_isfinite(is->video.frame_last_pts) || is->video.pictq_size < 2) {
-                is->video_display(vp);
+            auto target_diff = diff;
+            auto prev_pts = vp->pts;
+            while (is->video.pictq_size > 1 && target_diff < 0) {
+                vp = is->next_picture_queue();
+                target_diff += vp->pts - prev_pts;
+                prev_pts = vp->pts;
             }
             is->next_picture_queue();
             continue;
@@ -1339,7 +1375,7 @@ int video_present_thread(Player *is)
             if(is->pause) {
                 goto outer_continue;
             }
-            if((av_gettime() - start_tic) / 1000000.0 > diff) {
+            if((double)(av_gettime() - start_tic) / 1000000.0 > diff) {
                 break;
             }
             double delay = is->video.frame_last_pts - is->get_master_clock();
@@ -1356,7 +1392,20 @@ int video_present_thread(Player *is)
             }
         }
 
+        if(is->seek_req_type == Player::seek_type_none) {
+            if(is->seek_done == AV_NOPTS_VALUE && waiting) {
+                waiting = false;
+                param->wait_stop(param->stream);
+            }
+            if(is->seek_done != AV_NOPTS_VALUE && is->seek_done < av_gettime()) {
+                is->seek_done = AV_NOPTS_VALUE;
+                struct stream_param *stream = (struct stream_param *)is->param;
+                stream->wait_stop(stream->stream);
+                waiting = false;
+            }
+        }
         is->video_display(vp);
+        is->video.frame_last_tic = (double)av_gettime() / 1000000.0;
         is->next_picture_queue();
 
         outer_continue: ;
@@ -1368,7 +1417,7 @@ int video_present_thread(Player *is)
 
 void Player::video_display(VideoPicture *vp)
 {
-    if (vp->allocated) {
+    if (vp->frame && vp->frame->data[0]) {
         subtitle_display(vp);
         struct stream_param *stream = (struct stream_param *)param;
         double clock = get_master_clock();
@@ -1398,7 +1447,7 @@ void Player::video_display(VideoPicture *vp)
         if (sync_type != sync_audio && __builtin_isfinite(clock)) {
             current_clock = clock;
         }
-        stream->draw_pict(stream->stream, vp->bmp.data, vp->width, vp->height, vp->bmp.linesize, clock);
+        stream->draw_pict(stream->stream, vp->frame->data, vp->width, vp->height, vp->aspect_ratio, vp->frame->linesize, clock);
     }
 }
 
@@ -1429,17 +1478,6 @@ void Player::destory_pictures()
     video.pictq_cond.notify_one();
 }
 
-void Player::destory_all_pictures()
-{
-    std::unique_lock<std::mutex> lk(video.pictq_mutex);
-    for (VideoPicture *p = video.pictq; p < &video.pictq[VIDEO_PICTURE_QUEUE_SIZE]; p++) {
-        p->free();
-        p->pts = 0;
-    }
-    video.pictq_size = 0;
-    video.pictq_cond.notify_one();
-}
-
 double Player::get_master_clock()
 {
     if(sync_type == sync_audio) {
@@ -1456,7 +1494,7 @@ double Player::get_duration()
     if(!pFormatCtx){
         return 0;
     }
-    
+
     double duration = 0.0;
     if (pFormatCtx->duration) {
         duration = pFormatCtx->duration / 1000000.0;
@@ -1473,11 +1511,10 @@ double Player::get_duration()
 double Player::load_sound(float *buffer, int num_packet)
 {
     int ch = audio.ch_layout.nb_channels;
-    if(pause) {
-        //printf("silence\n");
+    if(pause || seek_req_type != seek_type_none || seek_done != AV_NOPTS_VALUE) {
         memset(buffer, 0, sizeof(float)*num_packet*ch);
         audio_last_call = av_gettime();
-        audio_clock_base = audio.pts_base - (double)(audio.write_idx - audio.read_idx) / audio.sample_rate;
+        audio_clock_base = audio.pts_base - (double)(audio.write_idx - audio.read_idx) * playback_rate / audio.sample_rate;
         double clock = audio_clock_base;
         while (clock > 0x1FFFFFFFF / 90000.0) {
             clock -= 0x1FFFFFFFF / 90000.0;
@@ -1488,7 +1525,7 @@ double Player::load_sound(float *buffer, int num_packet)
         }
         return clock;
     }
-    
+
     double clock;
     int offset = audio.read_idx % audio.buf_length;
     if(audio.read_idx + num_packet >= audio.write_idx) {
@@ -1511,7 +1548,7 @@ double Player::load_sound(float *buffer, int num_packet)
             std::unique_lock<std::mutex> lk(audio.audio_mutex);
             audio.cond_full.notify_one();
             audio_last_call = av_gettime();
-            audio_clock_base = audio.pts_base - (double)(audio.write_idx - audio.read_idx) / audio.sample_rate;
+            audio_clock_base = audio.pts_base - (double)(audio.write_idx - audio.read_idx) * playback_rate / audio.sample_rate;
         }
         clock = audio_clock_base;
         while (clock > 0x1FFFFFFFF / 90000.0) {
@@ -1536,7 +1573,7 @@ double Player::load_sound(float *buffer, int num_packet)
             std::unique_lock<std::mutex> lk(audio.audio_mutex);
             audio.cond_full.notify_one();
             audio_last_call = av_gettime();
-            audio_clock_base = audio.pts_base - (double)(audio.write_idx - audio.read_idx) / audio.sample_rate;
+            audio_clock_base = audio.pts_base - (double)(audio.write_idx - audio.read_idx) * playback_rate / audio.sample_rate;
         }
         clock = audio_clock_base;
         while (clock > 0x1FFFFFFFF / 90000.0) {
@@ -1548,7 +1585,7 @@ double Player::load_sound(float *buffer, int num_packet)
     if(seek_req_type == seek_type_none) {
         if(__builtin_isfinite(prev_sound_pts)) {
             if(__builtin_isfinite(anchor_sound_pts)) {
-                if(fabs(prev_sound_pts - clock) > 3) {
+                if(fabs(prev_sound_pts - clock) > 5 * std::max(1.0, playback_rate)) {
                     anchor_sound_offset += prev_sound_pts - anchor_sound_pts - clock;
                     anchor_sound_pts = clock;
                 }
@@ -1564,7 +1601,7 @@ double Player::load_sound(float *buffer, int num_packet)
         clock -= anchor_sound_pts;
     }
     //av_log(NULL, AV_LOG_INFO, " sound clock %f, offset %f, anchor %f\n", clock, anchor_sound_offset, anchor_sound_pts);
-    
+
     struct stream_param *stream = (struct stream_param *)param;
     if (stream && __builtin_isfinite(stream->play_duration)) {
         double s = 0;
@@ -1575,7 +1612,7 @@ double Player::load_sound(float *buffer, int num_packet)
             Quit();
         }
     }
-    
+
     if (sync_type == sync_audio && __builtin_isfinite(clock)) {
         current_clock = clock;
     }
@@ -1611,7 +1648,7 @@ void audio_thread(Player *is)
     ebur128_state* ebu_state = nullptr;
     double current_gain = 1.0;
     const double target_lufs = -16.0;
-    
+
     while(true) {
         int ret;
         if (inpkt) {
@@ -1626,7 +1663,7 @@ void audio_thread(Player *is)
                 if (strcmp((char *)inpkt->data, FLUSH_STR) == 0) {
                     av_log(NULL, AV_LOG_INFO, "audio buffer flush\n");
                     avcodec_flush_buffers(aCodecCtx);
-                    is->clear_soundbufer();
+                    is->clear_soundbuffer();
                     is->audio.audio_filter_src.freq = 0;
                     pkt = { 0 };
                     inpkt = &pkt;
@@ -1659,43 +1696,43 @@ void audio_thread(Player *is)
         ret = avcodec_send_packet(aCodecCtx, inpkt);
         if (ret >= 0 || (is->audio.audio_eof == Player::AudioInfo::audio_eof_enum::input_eof && ret == AVERROR_EOF)) {
             if (inpkt) av_packet_unref(inpkt);
-            
+
             // Decode audio frame
             while ((ret = avcodec_receive_frame(aCodecCtx, inframe)) >= 0 || ret == AVERROR_EOF) {
                 if (ret == AVERROR_EOF)
                     inframe = NULL;
-                
+
                 if (inframe) {
                     auto dec_channel_layout = inframe->ch_layout;
                     bool reconfigure =
-                    cmp_audio_fmts(is->audio.audio_filter_src.fmt, is->audio.audio_filter_src.channels,
-                                   (enum AVSampleFormat)inframe->format, inframe->ch_layout.nb_channels) ||
-                    av_channel_layout_compare(&is->audio.audio_filter_src.ch_layout, &dec_channel_layout) != 0 ||
-                    is->audio.audio_filter_src.freq != inframe->sample_rate ||
-                    last_playback_rate != is->playback_rate;
-                    
+                            cmp_audio_fmts(is->audio.audio_filter_src.fmt, is->audio.audio_filter_src.channels,
+                                           (enum AVSampleFormat)inframe->format, inframe->ch_layout.nb_channels) ||
+                            av_channel_layout_compare(&is->audio.audio_filter_src.ch_layout, &dec_channel_layout) != 0 ||
+                            is->audio.audio_filter_src.freq != inframe->sample_rate ||
+                            last_playback_rate != is->playback_rate;
+
                     if (reconfigure) {
                         av_log(NULL, AV_LOG_INFO, "audio reconfigure\n");
                         is->audio.audio_filter_src.fmt = (enum AVSampleFormat)inframe->format;
                         is->audio.audio_filter_src.channels = inframe->ch_layout.nb_channels;
                         is->audio.audio_filter_src.ch_layout = dec_channel_layout;
                         is->audio.audio_filter_src.freq = inframe->sample_rate;
-                        
+
                         graph = std::shared_ptr<AVFilterGraph>(avfilter_graph_alloc(), [](AVFilterGraph *ptr) { avfilter_graph_free(&ptr); });
                         if (!is->configure_audio_filters(&filt_in, &filt_out, graph.get(), is->audio.audio_filter_src))
                             goto failed_audio;
                         last_playback_rate = is->playback_rate;
                     }
                 }
-                
+
                 if (!filt_in || !filt_out)
                     goto failed_audio;
-                
+
                 if (av_buffersrc_add_frame(filt_in, inframe) < 0) {
                     av_log(NULL, AV_LOG_INFO, "audio av_buffersrc_add_frame() failed\n");
                     goto failed_audio;
                 }
-                
+
                 if (inframe) av_frame_unref(inframe);
                 while ((ret = av_buffersink_get_frame(filt_out, &audio_frame_out)) >= 0) {
                     auto pts_t = audio_frame_out.best_effort_timestamp;
@@ -1716,13 +1753,13 @@ void audio_thread(Player *is)
                             if (ebu_state) { ebur128_destroy(&ebu_state); }
                             ebu_state = ebur128_init(ch, sample_rate, EBUR128_MODE_S);
                         }
-                        
+
                         if (ebu_state) {
                             ebur128_add_frames_float(ebu_state, audio_buf, out_samples);
-                            
+
                             double loudness = -70.0;
                             ebur128_loudness_shortterm(ebu_state, &loudness);
-                            
+
                             if (loudness < -60.0) loudness = -60.0;
                             double target_gain = 1.0;
                             if(loudness > -45.0) {
@@ -1744,7 +1781,7 @@ void audio_thread(Player *is)
                             ebur128_destroy(&ebu_state);
                             ebu_state = nullptr;
                         }
-                        
+
                         current_gain = current_gain * 0.95 + 1.0 * 0.05;
                     }
 
@@ -1768,7 +1805,7 @@ void audio_thread(Player *is)
                             current_rms = ch_rms;
                         }
                     }
-                    
+
                     float comfort_rms_limit = 0.25f;
                     if (current_rms * current_gain > comfort_rms_limit) {
                         float comfort_gain = comfort_rms_limit / current_rms;
@@ -1783,18 +1820,18 @@ void audio_thread(Player *is)
                             current_gain = safe_gain;
                         }
                     }
-                    
+
                     if (fabs(current_gain - 1.0) > 0.01) {
                         for (int i = 0; i < out_samples * ch; i++) {
                             float sample = audio_buf[i] * (float)current_gain;
-                            
+
                             if (sample > 1.0f) sample = 1.0f;
                             else if (sample < -1.0f) sample = -1.0f;
-                            
+
                             audio_buf[i] = sample;
                         }
                     }
-                    
+
                     {
                         std::unique_lock<std::mutex> lk(is->audio.audio_mutex);
                         is->audio.cond_full.wait(lk, [is, out_samples] { return is->IsQuit() || is->audio.write_idx + out_samples < is->audio.read_idx + is->audio.buf_length; });
@@ -1825,12 +1862,12 @@ void audio_thread(Player *is)
                     }
                     av_frame_unref(&audio_frame_out);
                 }//while(av_buffersink_get_frame)
-                
+
                 if (ret == AVERROR_EOF) {
                     is->audio.audio_eof = Player::AudioInfo::audio_eof_enum::output_eof;
                     av_log(NULL, AV_LOG_INFO, "audio output EOF\n");
                 }
-                
+
                 if(!inframe) {
                     goto quit_audio;
                 }
@@ -1839,15 +1876,15 @@ void audio_thread(Player *is)
         else {
             if(inpkt) av_packet_unref(inpkt);
         }
-        
+
         if (is->IsQuit()) {
             goto quit_audio;
         }
     }//while(true)
-failed_audio:
+    failed_audio:
     av_log(NULL, AV_LOG_INFO, "audio_thread failed\n");
     is->setPause(stream->sound_stop(stream->stream) != 1);
-quit_audio:
+    quit_audio:
     av_log(NULL, AV_LOG_INFO, "audio_thread loop end\n");
     if (ebu_state) {
         ebur128_destroy(&ebu_state);
@@ -1880,10 +1917,10 @@ bool Player::configure_audio_filters(AVFilterContext **filt_in, AVFilterContext 
     av_channel_layout_describe_bprint(&audio_filter_src.ch_layout, &bp);
 
     snprintf(asrc_args, sizeof(asrc_args),
-                   "sample_rate=%d:sample_fmt=%s:time_base=%d/%d:channel_layout=%s",
-                   audio_filter_src.freq, av_get_sample_fmt_name(audio_filter_src.fmt),
-                   1, audio_filter_src.freq, bp.str);
-    
+             "sample_rate=%d:sample_fmt=%s:time_base=%d/%d:channel_layout=%s",
+             audio_filter_src.freq, av_get_sample_fmt_name(audio_filter_src.fmt),
+             1, audio_filter_src.freq, bp.str);
+
     if (avfilter_graph_create_filter(&filt_asrc,
                                      avfilter_get_by_name("abuffer"), "ffplay_abuffer",
                                      asrc_args, NULL, graph) < 0)
@@ -1895,16 +1932,16 @@ bool Player::configure_audio_filters(AVFilterContext **filt_in, AVFilterContext 
     snprintf(atempo_args, sizeof(atempo_args), "%f", this->playback_rate);
     if (avfilter_graph_create_filter(&filt_atempo, avfilter_get_by_name("atempo"), "atempo", atempo_args, NULL, graph) < 0)
         return false;
-        
+
     filt_asink = avfilter_graph_alloc_filter(graph, avfilter_get_by_name("abuffersink"),
-                                                 "ffplay_abuffersink");
+                                             "ffplay_abuffersink");
     if (!filt_asink) {
         return false;
     }
 
     if(av_opt_set(filt_asink, "sample_formats", "flt", AV_OPT_SEARCH_CHILDREN) < 0)
         return false;
-    
+
     if(av_opt_set_array(filt_asink, "channel_layouts", AV_OPT_SEARCH_CHILDREN,
                         0, 1, AV_OPT_TYPE_CHLAYOUT, &audio.ch_layout) < 0)
         return false;
@@ -1915,7 +1952,7 @@ bool Player::configure_audio_filters(AVFilterContext **filt_in, AVFilterContext 
 
     if(avfilter_init_dict(filt_asink, NULL) < 0)
         return false;
-    
+
     if (avfilter_link(filt_asrc, 0, filt_atempo, 0) < 0)
         return false;
     if (avfilter_link(filt_atempo, 0, filt_asink, 0) < 0)
@@ -1923,17 +1960,17 @@ bool Player::configure_audio_filters(AVFilterContext **filt_in, AVFilterContext 
 
     if(avfilter_graph_config(graph, NULL) < 0)
         return false;
-    
+
     *filt_in = filt_asrc;
     *filt_out = filt_asink;
     av_bprint_finalize(&bp, NULL);
     return true;
 }
 
-void Player::clear_soundbufer()
+void Player::clear_soundbuffer()
 {
     std::unique_lock<std::mutex> lk(audio.audio_mutex);
-    
+
     audio.read_idx = audio.write_idx = 0;
     memset(audio.audio_wav, 0, sizeof(float)*audio.buf_length*audio.ch_layout.nb_channels);
     audio.cond_full.notify_one();
@@ -1962,9 +1999,11 @@ void Player::seek_chapter(int inc)
 {
     if(inc > 0) {
         seek_req_type = seek_type_next;
+        seek_pos = inc;
     }
     else if(inc < 0) {
         seek_req_type = seek_type_prev;
+        seek_pos = inc;
     }
 }
 
@@ -1974,7 +2013,7 @@ void Player::set_pause(bool pause_state)
     struct stream_param *stream = (struct stream_param *)param;
     if(pause_state) {
         if(pause) return;
-        
+
         setPause(stream->sound_stop(stream->stream) != 1);
     }
     else {
@@ -1995,7 +2034,7 @@ void Player::stream_cycle_channel(int codec_type)
     int nb_streams = pFormatCtx->nb_streams;
     AVProgram *p = NULL;
     struct stream_param *stream = (struct stream_param *)param;
-    
+
     if (codec_type == AVMEDIA_TYPE_VIDEO) {
         start_index = old_index = video.videoStream;
     }
@@ -2050,19 +2089,19 @@ void Player::stream_cycle_channel(int codec_type)
         if (st->codecpar->codec_type == codec_type) {
             /* check that parameters are OK */
             switch (codec_type) {
-            case AVMEDIA_TYPE_AUDIO:
-                goto found;
-            case AVMEDIA_TYPE_VIDEO:
-            case AVMEDIA_TYPE_SUBTITLE:
-                goto found;
-            default:
-                break;
+                case AVMEDIA_TYPE_AUDIO:
+                    goto found;
+                case AVMEDIA_TYPE_VIDEO:
+                case AVMEDIA_TYPE_SUBTITLE:
+                    goto found;
+                default:
+                    break;
             }
         }
     }
     stream->wait_stop(stream->stream);
     return;
-found:
+    found:
     if (p && stream_index != -1)
         stream_index = p->stream_index[stream_index];
 
@@ -2132,9 +2171,9 @@ int subtitle_thread(Player *is)
 {
     av_log(NULL, AV_LOG_INFO, "subtitle_thread start\n");
     AVPacket packet = { 0 }, *inpkt = &packet;
-    std::shared_ptr<SwsContext> sub_convert_ctx;
+    SwsContext *sub_convert_ctx = nullptr;
     int64_t old_serial = 0;
-    
+
     is->subtitle.subpictq_active_serial = av_gettime();
     while (!is->IsQuit()) {
         AVCodecContext *subtitle_ctx = is->subtitle.subtitle_ctx.get();
@@ -2143,7 +2182,7 @@ int subtitle_thread(Player *is)
             av_log(NULL, AV_LOG_INFO, "subtitle Quit\n");
             break;
         }
-    retry:
+        retry:
         if(inpkt->data) {
             if (strcmp((char *)inpkt->data, FLUSH_STR) == 0) {
                 av_log(NULL, AV_LOG_INFO, "subtitle buffer flush\n");
@@ -2156,7 +2195,7 @@ int subtitle_thread(Player *is)
             if (strcmp((char *)inpkt->data, EOF_STR) == 0) {
                 av_log(NULL, AV_LOG_INFO, "subtitle buffer EOF\n");
                 while (!is->IsQuit() && is->subtitle.subtitleq.get(inpkt, 0) == 0)
-                    av_usleep(100*1000);
+                    av_usleep(15*1000);
                 if (is->IsQuit()) break;
                 goto retry;
             }
@@ -2179,10 +2218,11 @@ int subtitle_thread(Player *is)
             av_log(NULL, AV_LOG_ERROR, "error avcodec_decode_subtitle2() %d %s\n", ret, errstr);
             return -1;
         }
+        //av_log(NULL, AV_LOG_ERROR, "avcodec_decode_subtitle2() %d %d\n", ret, got_frame);
         av_packet_unref(inpkt);
         if (got_frame == 0) continue;
 
-        // av_log(NULL, AV_LOG_INFO, "subtitle pts %lld\n", sub.pts);
+        //av_log(NULL, AV_LOG_INFO, "subtitle pts %lld\n", sub.pts);
         if (sub.pts != AV_NOPTS_VALUE) {
             pts = sub.pts * av_q2d(AV_TIME_BASE_Q);
             pts -= av_q2d(AV_TIME_BASE_Q) * ((is->pFormatCtx->start_time == AV_NOPTS_VALUE)? 0 : is->pFormatCtx->start_time);
@@ -2190,6 +2230,7 @@ int subtitle_thread(Player *is)
         // av_log(NULL, AV_LOG_INFO, "subtitle time %f\n", pts);
         std::shared_ptr<SubtitlePicture> sp(new SubtitlePicture);
         sp->pts = pts;
+        sp->sub = sub;
         sp->sub.start_display_time = sp->sub.start_display_time / is->playback_rate;
         if(sp->sub.end_display_time != 0xffffffff) {
             sp->sub.end_display_time = sp->sub.end_display_time / is->playback_rate;
@@ -2197,37 +2238,33 @@ int subtitle_thread(Player *is)
         sp->serial = av_gettime();
         while (old_serial >= sp->serial) sp->serial++;
         old_serial = sp->serial;
-        sp->sub = sub;
         sp->subw = subtitle_ctx->width ? subtitle_ctx->width : is->video.video_ctx->width;
         sp->subh = subtitle_ctx->height ? subtitle_ctx->height : is->video.video_ctx->height;
+        //av_log(NULL, AV_LOG_INFO, "subtitle format %d\n", sub.format);
         if(sub.format == 0) {
             for (size_t i = 0; i < sub.num_rects; i++) {
-                sub.rects[i]->x *= is->video.video_aspect;
-                int width = sub.rects[i]->w * is->video.video_aspect;
                 uint8_t *data[4];
                 int linesize[4];
-                if (av_image_alloc(data, linesize, width, sub.rects[i]->h, AV_PIX_FMT_RGBA, 16) < 0) {
+                if (av_image_alloc(data, linesize, sub.rects[i]->w, sub.rects[i]->h, AV_PIX_FMT_RGBA, 16) < 0) {
                     av_log(NULL, AV_LOG_FATAL, "Cannot allocate subtitle data\n");
                     return -1;
                 }
-                auto sub_convert_ctx = sws_getCachedContext(NULL,
+                sub_convert_ctx = sws_getCachedContext(sub_convert_ctx,
                                                             sub.rects[i]->w, sub.rects[i]->h, AV_PIX_FMT_PAL8,
-                                                            width, sub.rects[i]->h, AV_PIX_FMT_RGBA,
-                                                            SWS_BILINEAR, NULL, NULL, NULL);
+                                                            sub.rects[i]->w, sub.rects[i]->h, AV_PIX_FMT_RGBA,
+                                                            SWS_POINT, NULL, NULL, NULL);
                 if (!sub_convert_ctx) {
                     av_log(NULL, AV_LOG_FATAL, "Cannot initialize the sub conversion context\n");
                     return -1;
                 }
                 sws_scale(sub_convert_ctx,
-                    sub.rects[i]->data, sub.rects[i]->linesize,
-                    0, sub.rects[i]->h, data, linesize);
-                sws_freeContext(sub_convert_ctx);
+                          sub.rects[i]->data, sub.rects[i]->linesize,
+                          0, sub.rects[i]->h, data, linesize);
 
                 av_freep(&sub.rects[i]->data[0]);
                 av_freep(&sub.rects[i]->data[1]);
                 av_freep(&sub.rects[i]->data[2]);
                 av_freep(&sub.rects[i]->data[3]);
-                sp->sub.rects[i]->w = width;
                 sp->sub.rects[i]->data[0] = data[0];
                 sp->sub.rects[i]->data[1] = data[1];
                 sp->sub.rects[i]->data[2] = data[2];
@@ -2240,6 +2277,7 @@ int subtitle_thread(Player *is)
         }
         is->subtitle.subpictq.put(sp);
     }
+    sws_freeContext(sub_convert_ctx);
     av_log(NULL, AV_LOG_INFO, "subtitle thread end\n");
     return 0;
 }
@@ -2254,7 +2292,7 @@ void Player::subtitle_display(VideoPicture *vp)
             ;
         if (sp->serial < subtitle.subpictq_active_serial)
             goto dismiss;
-        
+
         if(sp->sub.end_display_time == 0xffffffff || sp->sub.end_display_time == 0) {
             std::shared_ptr<SubtitlePicture> sp2;
             if(subtitle.subpictq.peek2(sp2) == 0) {
@@ -2273,31 +2311,57 @@ void Player::subtitle_display(VideoPicture *vp)
                 subtitle.subpictq.get(sp);
             }
         }
-        //printf("video %f, cc %f %d %d\n", vp->pts, sp->pts, sp->sub.start_display_time, sp->sub.end_display_time);
 
         bool show = vp->pts <= sp->pts + (double)sp->sub.end_display_time / 1000 &&
                     vp->pts >= sp->pts + (double)sp->sub.start_display_time / 1000;
         if(sp->sub.end_display_time == 0xffffffff || sp->sub.end_display_time == 0) {
             show = vp->pts >= sp->pts + (double)sp->sub.start_display_time / 1000;
         }
-        
+
         if (show) {
             if (sp->sub.format == 0) {
+                // Map the subtitle canvas (subw x subh) onto the displayed frame.
+                // The canvas may differ from the frame, e.g. when the video is rotated
+                // by its display matrix: keep the subtitle upright, scale it uniformly
+                // to fit, center it horizontally, and keep it on the same (top / bottom) side.
+                // When the canvas matches the frame, this is an identity mapping.
+                const int W = vp->width;
+                const int H = vp->height;
+                const int cw = sp->subw > 0 ? sp->subw : W;
+                const int ch = sp->subh > 0 ? sp->subh : H;
+                const double scale = std::min((double)W / cw, (double)H / ch);
                 for (int i = 0; i < sp->sub.num_rects; i++) {
                     int s_w = sp->sub.rects[i]->w;
                     int s_h = sp->sub.rects[i]->h;
                     int s_x = sp->sub.rects[i]->x;
                     int s_y = sp->sub.rects[i]->y;
-                    for(int y = s_y, sy = 0; y < vp->height && sy < s_h; y++, sy++){
+                    if (s_w <= 0 || s_h <= 0) continue;
+                    int d_w = std::max(1, (int)lround(s_w * scale));
+                    int d_h = std::max(1, (int)lround(s_h * scale));
+                    int d_x = (int)lround(W / 2.0 + (s_x - cw / 2.0) * scale);
+                    int d_y;
+                    if (s_y + s_h / 2.0 > ch / 2.0) {
+                        // lower half: anchor the bottom edge
+                        d_y = (int)lround((double)(s_y + s_h) * H / ch) - d_h;
+                    }
+                    else {
+                        // upper half: anchor the top edge
+                        d_y = (int)lround((double)s_y * H / ch);
+                    }
+                    for(int y = std::max(d_y, 0); y < H && y < d_y + d_h; y++){
+                        int sy = (int)((int64_t)(y - d_y) * s_h / d_h);
+                        if (sy >= s_h) break;
                         uint8_t *sublp = sp->sub.rects[i]->data[0];
-                        uint8_t *displyp = vp->bmp.data[0];
-                        uint8_t *displup = vp->bmp.data[1];
-                        uint8_t *displvp = vp->bmp.data[2];
+                        uint8_t *displyp = vp->frame->data[0];
+                        uint8_t *displup = vp->frame->data[1];
+                        uint8_t *displvp = vp->frame->data[2];
                         sublp = sublp + sy * sp->sub.rects[i]->linesize[0];
-                        displyp = displyp + y * vp->bmp.linesize[0];
-                        displup = displup + y / 2 * vp->bmp.linesize[1];
-                        displvp = displvp + y / 2 * vp->bmp.linesize[2];
-                        for(int x = s_x, sx = 0; x < vp->width && sx < s_w; x++, sx++){
+                        displyp = displyp + y * vp->frame->linesize[0];
+                        displup = displup + y / 2 * vp->frame->linesize[1];
+                        displvp = displvp + y / 2 * vp->frame->linesize[2];
+                        for(int x = std::max(d_x, 0); x < W && x < d_x + d_w; x++){
+                            int sx = (int)((int64_t)(x - d_x) * s_w / d_w);
+                            if (sx >= s_w) break;
                             uint8_t *subp = &sublp[sx * 4];
                             float a = subp[3] / 255.0f;
                             if (a == 0.0f) continue;
@@ -2343,6 +2407,6 @@ void Player::subtitle_display(VideoPicture *vp)
             }
         }
     }
-dismiss:
+    dismiss:
     stream->cc_draw(stream->stream, NULL, 0);
 }

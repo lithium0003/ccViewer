@@ -53,7 +53,7 @@ struct AuthProxyView: View {
 enum HomePath: Hashable {
     case root
     case items(storage: String, fileid: String)
-    case open(storages: [String], fileids: [String], playlist: Bool)
+    case open(storages: [String], fileids: [String], idx: Int, playlist: Bool)
     case rawopen(storage: String, fileid: String)
     case txtopen(storage: String, fileid: String)
     case edit(storage: String, fileid: String)
@@ -100,8 +100,8 @@ enum HomePath: Hashable {
             EmptyView()
         case let .items(storage: storage, fileid: fileid):
             ItemsUIView(storage: storage, fileid: fileid, env: env)
-        case let .open(storages: storages, fileids: fileids, playlist: playlist):
-            OpenfileUIView(storages: storages, fileids: fileids, playlist: playlist)
+        case let .open(storages: storages, fileids: fileids, idx: idx, playlist: playlist):
+            OpenfileUIView(storages: storages, fileids: fileids, idx: idx, playlist: playlist)
         case let .rawopen(storage: storage, fileid: fileid):
             RawTextUIView(storage: storage, fileid: fileid)
         case let .txtopen(storage: storage, fileid: fileid):

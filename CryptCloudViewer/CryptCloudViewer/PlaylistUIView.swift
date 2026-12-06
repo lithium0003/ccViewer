@@ -36,7 +36,11 @@ struct PlaylistUIView: View {
     @Binding var env: UserEnvObject
     @State private var ids: [String] = []
     @State private var items: [String: RemoteDataDTO] = [:]
-    private var searchedItems: [String] {
+    // every entry of the playlist file (uuid order), also the ones not found on this device
+    @State private var allIds: [String] = []
+    // uuid -> (storage, fileid, path field) as saved in the playlist file
+    @State private var entries: [String: (String, String, String)] = [:]
+    private var searchedIds: [String] {
         searchText.isEmpty ? ids : ids.filter { items[$0]?.name?.localizedStandardContains(searchText) ?? false }
     }
     @State private var itemMark: [String: Double] = [:]
@@ -47,6 +51,8 @@ struct PlaylistUIView: View {
         }
     }
     @State var isLoading = false
+    // casting: the cast overlay shows the spinner, this only blocks double taps
+    @State var isCastLoading = false
     @State var playlistFolder: [String] = []
     @State var newName = ""
     @State var isNewName = false
@@ -84,35 +90,64 @@ struct PlaylistUIView: View {
         let playitems = await CloudFactory.shared.data.getPlaylist(playlistName: playlistName)
         var newItems: [String: RemoteDataDTO] = [:]
         var newIds: [String] = []
-        for (storage, fileid, _, uuid) in playitems {
-            if let item = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid) {
+        var newAllIds: [String] = []
+        var newEntries: [String: (String, String, String)] = [:]
+        var upgraded = false
+        for (storage, fileid, field, uuid) in playitems {
+            var field = field
+            if let item = await CloudFactory.shared.data.getPlaylistItem(storage: storage, fileId: fileid, field: field) {
                 newItems[uuid] = item
                 newIds.append(uuid)
-            }
-            else {
-                _ = await CloudFactory.shared.data.list(storage: storage, targetID: fileid, force: true)
-                if let item = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid) {
-                    newItems[uuid] = item
-                    newIds.append(uuid)
+                // an entry made before the folder chain was kept: this device can read it, so add the chain
+                if CloudFactory.shared.data.playlistChain(field) == nil,
+                   let chain = await CloudFactory.shared.data.folderChain(storage: storage, fileId: fileid) {
+                    field = CloudFactory.shared.data.playlistField(path: field, chain: chain)
+                    upgraded = true
                 }
             }
+            newAllIds.append(uuid)
+            newEntries[uuid] = (storage, fileid, field)
         }
         items = newItems
         ids = newIds
+        allIds = newAllIds
+        entries = newEntries
+        if upgraded {
+            await CloudFactory.shared.data.setPlaylist(playlistName: playlistName, items: playlistEntries())
+        }
         playlistFolder = await CloudFactory.shared.data.getPlaylists()
+    }
+
+    // The playlist to save: the entries shown here in the order of ids, put back into the places they had;
+    // the entries not found on this device stay where they were, so editing here does not drop them.
+    func playlistEntries() -> [(String, String, String, String)] {
+        var shown = ids.makeIterator()
+        var newAllIds: [String] = []
+        for uuid in allIds {
+            if items[uuid] != nil {
+                if let next = shown.next() {
+                    newAllIds.append(next)
+                }
+            }
+            else {
+                newAllIds.append(uuid)
+            }
+        }
+        allIds = newAllIds
+        return newAllIds.compactMap { uuid in
+            guard let (storage, fileid, field) = entries[uuid] else { return nil }
+            return (storage, fileid, field, uuid)
+        }
     }
     
     func rowReplace(_ from: IndexSet, _ to: Int) {
         var fixFrom: IndexSet = []
         for f in from {
-            fixFrom.insert(ids.firstIndex(of: searchedItems[f])!)
+            fixFrom.insert(ids.firstIndex(of: searchedIds[f])!)
         }
-        let fixTo = ids.firstIndex(of: searchedItems[to])!
+        let fixTo = ids.firstIndex(of: searchedIds[to])!
         ids.move(fromOffsets: fixFrom, toOffset: fixTo)
-        var playList: [(String, String, String, String)] = []
-        for id in ids {
-            playList.append((items[id]?.storage ?? "", items[id]?.id ?? "", items[id]?.path ?? "", id))
-        }
+        let playList = playlistEntries()
         Task {
             await CloudFactory.shared.data.setPlaylist(playlistName: playlistName, items: playList)
         }
@@ -121,13 +156,10 @@ struct PlaylistUIView: View {
     func rowRemove(from source: IndexSet) {
         var fixSource: IndexSet = []
         for s in source {
-            fixSource.insert(ids.firstIndex(of: searchedItems[s])!)
+            fixSource.insert(ids.firstIndex(of: searchedIds[s])!)
         }
         ids.remove(atOffsets: fixSource)
-        var playList: [(String, String, String, String)] = []
-        for id in ids {
-            playList.append((items[id]?.storage ?? "", items[id]?.id ?? "", items[id]?.path ?? "", id))
-        }
+        let playList = playlistEntries()
         Task {
             await CloudFactory.shared.data.setPlaylist(playlistName: playlistName, items: playList)
         }
@@ -230,7 +262,7 @@ struct PlaylistUIView: View {
                 .padding()
                 List {
                     Section {
-                        ForEach(searchedItems, id: \.self) { id in
+                        ForEach(searchedIds, id: \.self) { id in
                             VStack(alignment: .leading) {
                                 Text(verbatim: items[id]?.name ?? "")
                                     .font(.headline)
@@ -248,17 +280,33 @@ struct PlaylistUIView: View {
                                     .font(.largeTitle)
                             }
                             .onTapGesture {
+                                var passStorages: [String] = []
+                                var passFileids: [String] = []
+                                if UserDefaults.standard.bool(forKey: "tapPlaySingle") {
+                                    passStorages.append(items[id]?.storage ?? "")
+                                    passFileids.append(items[id]?.id ?? "")
+                                }
+                                else {
+                                    for id in searchedIds {
+                                        if !items[id]!.folder, !items[id]!.hasSubitems {
+                                            passStorages.append(items[id]!.storage ?? "")
+                                            passFileids.append(items[id]!.id ?? "")
+                                        }
+                                    }
+                                }
+                                let idx = Array(zip(passStorages, passFileids)).firstIndex(where: { $0 == (items[id]?.storage ?? "") && $1 == (items[id]?.id ?? "") }) ?? 0
                                 if Converter.IsCasting() {
-                                    isLoading = true
+                                    if isLoading || isCastLoading { return }
+                                    isCastLoading = true
                                     Task {
                                         defer {
-                                            isLoading = false
+                                            isCastLoading = false
                                         }
-                                        await playConverter(storages: [items[id]?.storage ?? ""], fileids: [items[id]?.id ?? ""], playlist: true)
+                                        await playConverter(storages: passStorages, fileids: passFileids, initIdx: idx, playlist: true)
                                     }
                                 }
                                 else {
-                                    env.path.append(HomePath.open(storages: [items[id]?.storage ?? ""], fileids: [items[id]?.id ?? ""], playlist: true))
+                                    env.path.append(HomePath.open(storages: passStorages, fileids: passFileids, idx: idx, playlist: true))
                                 }
                             }
                         }
@@ -405,25 +453,25 @@ struct PlaylistUIView: View {
                         Button {
                             var storages: [String] = []
                             var fileids: [String] = []
-                            for id in searchedItems {
-                                if !items[id]!.folder {
-                                    storages.append(items[id]?.storage ?? "")
-                                    fileids.append(items[id]?.id ?? "")
+                            for id in searchedIds {
+                                if !items[id]!.folder, !items[id]!.hasSubitems {
+                                    storages.append(items[id]!.storage ?? "")
+                                    fileids.append(items[id]!.id ?? "")
                                 }
                             }
                             if storages.isEmpty { return }
                             if Converter.IsCasting() {
-                                if isLoading { return }
-                                isLoading = true
+                                if isLoading || isCastLoading { return }
+                                isCastLoading = true
                                 Task {
                                     defer {
-                                        isLoading = false
+                                        isCastLoading = false
                                     }
-                                    await playConverter(storages: storages, fileids: fileids, playlist: true)
+                                    await playConverter(storages: storages, fileids: fileids, initIdx: 0, playlist: true)
                                 }
                             }
                             else {
-                                env.path.append(.open(storages: storages, fileids: fileids, playlist: true))
+                                env.path.append(.open(storages: storages, fileids: fileids, idx: -1, playlist: true))
                             }
                         } label: {
                             Image("playall").renderingMode(.template)
@@ -434,25 +482,25 @@ struct PlaylistUIView: View {
                         Button {
                             var storages: [String] = []
                             var fileids: [String] = []
-                            for id in searchedItems {
-                                if !items[id]!.folder {
-                                    storages.append(items[id]?.storage ?? "")
-                                    fileids.append(items[id]?.id ?? "")
+                            for id in searchedIds {
+                                if !items[id]!.folder, !items[id]!.hasSubitems {
+                                    storages.append(items[id]!.storage ?? "")
+                                    fileids.append(items[id]!.id ?? "")
                                 }
                             }
                             if storages.isEmpty { return }
                             if Converter.IsCasting() {
-                                if isLoading { return }
-                                isLoading = true
+                                if isLoading || isCastLoading { return }
+                                isCastLoading = true
                                 Task {
                                     defer {
-                                        isLoading = false
+                                        isCastLoading = false
                                     }
-                                    await playConverter(storages: storages, fileids: fileids, playlist: true)
+                                    await playConverter(storages: storages, fileids: fileids, initIdx: 0, playlist: true)
                                 }
                             }
                             else {
-                                env.path.append(.open(storages: storages, fileids: fileids, playlist: true))
+                                env.path.append(.open(storages: storages, fileids: fileids, idx: -1, playlist: true))
                             }
                         } label: {
                             Image("playall").renderingMode(.template)

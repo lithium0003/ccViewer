@@ -49,13 +49,13 @@ public class CueSheetRemoteItem: RemoteSubItem {
         
         let stream = await item.open()
         guard let data = try? await stream.read() else {
-            return nil
+            return item
         }
         guard let cue = CueSheet(data: data) else {
-            return nil
+            return item
         }
         guard let wavname = cue.targetWave else {
-            return nil
+            return item
         }
         
         let itemparent = item.parent
@@ -70,12 +70,12 @@ public class CueSheetRemoteItem: RemoteSubItem {
         }
         
         guard let wavId, let wavitem = await CloudFactory.shared.data.getData(storage: storage, fileId: wavId)?.getItem() else {
-            return nil
+            return item
         }
         let wavstream = await wavitem.open()
         guard let wavFile = await RemoteWaveFile(stream: wavstream, size: wavitem.size) else {
             await wavitem.cancel()
-            return nil
+            return item
         }
         
         let bytesPerSec = wavFile.wavFormat.BitsPerSample/8 * wavFile.wavFormat.SampleRate * wavFile.wavFormat.NumChannels

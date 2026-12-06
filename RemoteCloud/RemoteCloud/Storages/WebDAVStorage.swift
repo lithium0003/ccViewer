@@ -240,11 +240,23 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
         return true
     }
 
+    /// The decoded path of an href without its trailing "/", so an absolute URL and a path, "/a" and "/a/",
+    /// and different percent-encodings of the same name compare equal.
+    static func normalizedPath(_ href: String) -> String {
+        var path = URL(string: href)?.path(percentEncoded: false) ?? href.removingPercentEncoding ?? href
+        while path.count > 1, path.hasSuffix("/") {
+            path.removeLast()
+        }
+        return path.isEmpty ? "/" : path
+    }
+    
     func storeItem(item: [String: Any], existingItem: RemoteData? = nil, parentFileId: String? = nil, parentPath: String? = nil, accessUriPath: String?, context: NSManagedObjectContext) {
         guard let id = item["href"] as? String else { return }
         
-        if id.removingPercentEncoding == parentFileId?.removingPercentEncoding { return }
-        if let idURL = URL(string: id), let apath = accessUriPath, idURL.path == apath { return }
+        // the folder itself is in its own PROPFIND answer: skip it, whatever form the server writes its href in
+        let idPath = WebDAVStorage.normalizedPath(id)
+        if let parentFileId, parentFileId != "", idPath == WebDAVStorage.normalizedPath(parentFileId) { return }
+        if let apath = accessUriPath, idPath == WebDAVStorage.normalizedPath(apath) { return }
         
         guard let propstat = item["propstat"] as? [String: Any], let prop = propstat["prop"] as? [String: String] else { return }
         
@@ -308,85 +320,90 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
     }
     
     class DAVcollectionParser: NSObject, XMLParserDelegate {
-        var continuation: CheckedContinuation<[[String:Any]]?, Never>?
-        
         var response: [[String: Any]] = []
         var curElement: [String] = []
         var curProp: [String: Any] = [:]
         var prop: [String: String] = [:]
+        var multistatus = false
         
-        func parserDidStartDocument(_ parser: XMLParser) {
-            print("parser Start")
+        /// Parse a PROPFIND/PROPPATCH multistatus body. nil unless the document parsed and its root is a multistatus,
+        /// so an error page (HTML, an error XML or an empty body) is never taken for an empty folder.
+        static func parse(data: Data) -> [[String: Any]]? {
+            let parser = XMLParser(data: data)
+            let dav = DAVcollectionParser()
+            parser.delegate = dav
+            guard parser.parse(), dav.multistatus else { return nil }
+            return dav.response
+        }
+        
+        /// element name without its namespace prefix: servers may use any prefix, or the default namespace
+        func localName(_ name: String) -> String {
+            if let i = name.lastIndex(of: ":") {
+                return String(name[name.index(after: i)...])
+            }
+            return name
         }
         
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String : String] = [:]) {
-            switch elementName {
-            case let str where str.hasSuffix(":multistatus"):
-                print("start")
-            case let str where str.hasSuffix(":response"):
+            let name = localName(elementName)
+            switch name {
+            case "multistatus":
+                if curElement.isEmpty {
+                    multistatus = true
+                }
+            case "response":
                 response.append([:])
-            case let str where str.hasSuffix(":propstat"):
+            case "propstat":
                 curProp = [:]
-            case let str where str.hasSuffix(":prop"):
+            case "prop":
                 prop = [:]
-            case let str where str.hasSuffix(":resourcetype"):
+            case "resourcetype":
                 prop["resourcetype"] = ""
-            case let str where str.hasSuffix(":collection"):
-                prop["resourcetype"] = "collection"
+            case "collection":
+                if curElement.last == "resourcetype" {
+                    prop["resourcetype"] = "collection"
+                }
             default:
                 break
             }
-            curElement.append(elementName)
+            curElement.append(name)
         }
         
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            //print(string)
-            switch curElement.last {
-            case let str where str?.hasSuffix(":href") ?? false:
+            guard let name = curElement.last else { return }
+            switch name {
+            case "href":
+                // only the href of the response itself, not one inside a property
+                guard curElement.count >= 2, curElement[curElement.count-2] == "response", !response.isEmpty else { return }
                 response[response.count-1]["href"] = (response[response.count-1]["href"] as? String ?? "") + string
-            case let str where str?.hasSuffix(":status") ?? false:
-                curProp["status"] = string
-            case let str where str?.hasSuffix(":getlastmodified") ?? false:
-                prop["getlastmodified"] = string
-            case let str where str?.hasSuffix(":lastmodified") ?? false:
-                prop["lastmodified"] = string
-            case let str where str?.hasSuffix(":displayname") ?? false:
-                prop["displayname"] = (prop["displayname"] ?? "") + string
-            case let str where str?.hasSuffix(":getcontentlength") ?? false:
-                prop["getcontentlength"] = string
-            case let str where str?.hasSuffix(":creationdate") ?? false:
-                prop["creationdate"] = string
-            case let str where str?.hasSuffix(":Win32CreationTime") ?? false:
-                prop["Win32CreationTime"] = string
-            case let str where str?.hasSuffix(":Win32LastModifiedTime") ?? false:
-                prop["Win32LastModifiedTime"] = string
+            case "status":
+                guard curElement.count >= 2, curElement[curElement.count-2] == "propstat" else { return }
+                curProp["status"] = (curProp["status"] as? String ?? "") + string
+            case "getlastmodified", "lastmodified", "displayname", "getcontentlength", "creationdate", "Win32CreationTime", "Win32LastModifiedTime":
+                // the text of one element may come in several pieces
+                prop[name] = (prop[name] ?? "") + string
             default:
                 break
             }
         }
         
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-            switch elementName {
-            case let str where str.hasSuffix(":multistatus"):
-                print("end")
-            case let str where str.hasSuffix(":propstat"):
-                response[response.count-1]["propstat"] = curProp
-            case let str where str.hasSuffix(":prop"):
+            switch localName(elementName) {
+            case "propstat":
+                // a response may have several propstat (e.g. 200 for found properties, 404 for missing ones):
+                // keep the 200 one, so a later 404 propstat does not hide the found properties
+                let status = (curProp["status"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                // (a non-200 one is kept only while there is nothing else, for callers that check the status)
+                let ok = status.isEmpty || status.contains(" 200")
+                if !response.isEmpty, ok || response[response.count-1]["propstat"] == nil {
+                    response[response.count-1]["propstat"] = curProp
+                }
+            case "prop":
                 curProp["prop"] = prop
             default:
                 break
             }
             curElement = curElement.dropLast()
-        }
-        
-        func parserDidEndDocument(_ parser: XMLParser) {
-            print("parser End")
-            continuation?.resume(returning: response)
-        }
-        
-        func parser(_ parser: XMLParser, parseErrorOccurred parseError: Error) {
-            print(parseError.localizedDescription)
-            continuation?.resume(returning: nil)
         }
     }
 
@@ -438,16 +455,22 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 ].joined(separator: "\r\n")+"\r\n"
                 request.httpBody = reqStr.data(using: .utf8)
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request, delegate: self) else {
+                guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: self) else {
                     throw RetryError.Retry
                 }
-                return await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
+                // only a 207 multistatus is a listing: an error page must not be taken for an empty folder
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 207 else {
+                    os_log("%{public}@", log: log, type: .error, "listFolder(WebDAV:\(storageName ?? "")) status \(status)")
+                    if status == 429 || status >= 500 {
+                        throw RetryError.Retry
+                    }
+                    return nil
                 }
+                guard let result = DAVcollectionParser.parse(data: data) else {
+                    throw RetryError.Retry
+                }
+                return result
             })
         }
         catch {
@@ -713,13 +736,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data, _) = try await URLSession.shared.data(for: request2, delegate: self)
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data)
                 
                 if let item = result?.first, let id = item["href"] as? String {
                     let viewContext = CloudFactory.shared.data.backgroundContext
@@ -869,13 +886,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data, _) = try await URLSession.shared.data(for: request2, delegate: self)
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data)
                 
                 if let item = result?.first, let id = item["href"] as? String {
                     let accessUriStr = await accessURI()
@@ -979,13 +990,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data, _) = try await URLSession.shared.data(for: request2, delegate: self)
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data)
                 
                 if let item = result?.first, let id = item["href"] as? String {
                     let accessUriStr = await accessURI()
@@ -1057,13 +1062,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                     throw RetryError.Retry
                 }
                 
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data)
                 guard let result = result else { throw RetryError.Retry }
                 
                 let formatter = DateFormatter()
@@ -1122,13 +1121,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 guard let (data2, _) = try? await URLSession.shared.data(for: request2, delegate: self) else {
                     throw RetryError.Retry
                 }
-                let result2 = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data2)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result2 = DAVcollectionParser.parse(data: data2)
                 
                 guard let result2 = result2, let item2 = result2.first,
                       let propstat2 = item2["propstat"] as? [String: Any],
@@ -1137,13 +1130,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data3, _) = try await URLSession.shared.data(for: request, delegate: self)
-                let result3 = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data3)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result3 = DAVcollectionParser.parse(data: data3)
                 guard let result3 = result3 else { return nil }
                 
                 if let item = result3.first, let id = item["href"] as? String {
@@ -1229,13 +1216,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data2, _) = try await URLSession.shared.data(for: request2, delegate: self)
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data2)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data2)
                 
                 if let item = result?.first, let id = item["href"] as? String {
                     let viewContext = CloudFactory.shared.data.backgroundContext

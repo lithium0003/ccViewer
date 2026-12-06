@@ -140,6 +140,68 @@ public class dataItems {
         }
     }
     
+    // A playlist entry keeps its folder chain (the IDs from the root down to its parent folder) in its path field:
+    // path + "\u{1}" + id1 + "\u{1}" + id2 ... (path + "\u{1}" for an item at the root).
+    // With it a device that has not opened those folders can still find the item, by listing them from the top.
+    // Older versions do not read the path field and keep it as it is.
+    static let playlistChainSeparator = "\u{1}"
+
+    // the folder chain of a playlist path field, nil for an entry made before the chain was kept
+    public func playlistChain(_ field: String) -> [String]? {
+        let comp = field.components(separatedBy: Self.playlistChainSeparator)
+        guard comp.count > 1 else { return nil }
+        return comp.dropFirst().filter { !$0.isEmpty }
+    }
+
+    public func playlistField(path: String, chain: [String]) -> String {
+        let plainPath = path.components(separatedBy: Self.playlistChainSeparator).first ?? path
+        return ([plainPath] + chain).joined(separator: Self.playlistChainSeparator) + (chain.isEmpty ? Self.playlistChainSeparator : "")
+    }
+
+    // The folder chain of an item from the parents in the local cache; nil when one of them is not cached.
+    public func folderChain(storage: String, fileId: String) async -> [String]? {
+        var chain: [String] = []
+        var current = fileId
+        for _ in 0..<256 {
+            guard let data = await getData(storage: storage, fileId: current) else { return nil }
+            let parent = data.parent ?? ""
+            if parent.isEmpty {
+                return chain.reversed()
+            }
+            chain.append(parent)
+            current = parent
+        }
+        return nil
+    }
+
+    // Find a playlist item. When it is not cached here, list its folders from the top (or from the deepest one cached).
+    public func getPlaylistItem(storage: String, fileId: String, field: String) async -> RemoteDataDTO? {
+        if let item = await getData(storage: storage, fileId: fileId) {
+            return item
+        }
+        guard let chain = playlistChain(field) else {
+            return nil
+        }
+        // listing targets[j] brings targets[j+1] (or the item itself, for the last one) into the cache
+        let targets = [""] + chain
+        var start = 0
+        for i in stride(from: chain.count - 1, through: 0, by: -1) {
+            if await getData(storage: storage, fileId: chain[i]) != nil {
+                start = i + 1
+                break
+            }
+        }
+        for j in start..<targets.count {
+            _ = await list(storage: storage, targetID: targets[j])
+        }
+        if let item = await getData(storage: storage, fileId: fileId) {
+            return item
+        }
+        // the cached listing of its folder may be old
+        _ = await list(storage: storage, targetID: targets[targets.count - 1], force: true)
+        return await getData(storage: storage, fileId: fileId)
+    }
+
     public func getPlaylists() async -> [String] {
         let url: URL
         if UserDefaults.standard.bool(forKey: "cloudPlaylist"), FileManager.default.ubiquityIdentityToken != nil {

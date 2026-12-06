@@ -460,32 +460,47 @@ public class S3Storage: NetworkStorage, URLSessionDataDelegate {
         }
     }
     
+    /// Every key under prefix, following continuation tokens. Throws on any failed or unreadable page,
+    /// and on a truncated page without a new token (it would fetch the same page forever),
+    /// so a caller never deletes or copies from a partial list.
+    func listAllKeys(prefix: String) async throws -> [String] {
+        var allKeys: [String] = []
+        var continuationToken: String? = nil
+        repeat {
+            var queryItems = [
+                URLQueryItem(name: "list-type", value: "2"),
+                URLQueryItem(name: "prefix", value: prefix)
+            ]
+            if let token = continuationToken {
+                queryItems.append(URLQueryItem(name: "continuation-token", value: token))
+            }
+            
+            let xmlData = try await sendS3Request(method: "GET", path: "", queryItems: queryItems)
+            let parser = S3AllKeysParser(data: xmlData)
+            guard parser.parse() else {
+                throw NSError(domain: "S3Storage", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid ListObjectsV2 response"])
+            }
+            allKeys.append(contentsOf: parser.keys)
+            
+            if parser.isTruncated {
+                guard let next = parser.nextContinuationToken, !next.isEmpty, next != continuationToken else {
+                    throw NSError(domain: "S3Storage", code: -1, userInfo: [NSLocalizedDescriptionKey: "Truncated listing without a continuation token"])
+                }
+                continuationToken = next
+            }
+            else {
+                continuationToken = nil
+            }
+        } while continuationToken != nil
+        return allKeys
+    }
+    
     // MARK: remove folder
     func deleteDir(fileId: String, objectID: NSManagedObjectID?) async -> Bool {
         do {
             os_log("%{public}@", log: log, type: .debug, "deleteDir(S3:\(storageName ?? "")) \(fileId)")
             
-            var allKeys: [String] = []
-            var isTruncated = true
-            var continuationToken: String? = nil
-            
-            while isTruncated {
-                var queryItems = [
-                    URLQueryItem(name: "list-type", value: "2"),
-                    URLQueryItem(name: "prefix", value: fileId)
-                ]
-                if let token = continuationToken {
-                    queryItems.append(URLQueryItem(name: "continuation-token", value: token))
-                }
-                
-                let xmlData = try await sendS3Request(method: "GET", path: "", queryItems: queryItems)
-                let parser = S3AllKeysParser(data: xmlData)
-                parser.parse()
-                
-                allKeys.append(contentsOf: parser.keys)
-                isTruncated = parser.isTruncated
-                continuationToken = parser.nextContinuationToken
-            }
+            let allKeys = try await listAllKeys(prefix: fileId)
             
             if !allKeys.isEmpty {
                 let chunkSize = 1000
@@ -637,24 +652,7 @@ public class S3Storage: NetworkStorage, URLSessionDataDelegate {
             let parentPath = components.joined(separator: "/")
             let newPrefix = parentPath.isEmpty ? "\(newname)/" : "\(parentPath)/\(newname)/"
             
-            var allKeys: [String] = []
-            var isTruncated = true
-            var continuationToken: String? = nil
-            
-            while isTruncated {
-                var queryItems = [
-                    URLQueryItem(name: "list-type", value: "2"),
-                    URLQueryItem(name: "prefix", value: fileId)
-                ]
-                if let token = continuationToken { queryItems.append(URLQueryItem(name: "continuation-token", value: token)) }
-                
-                let xmlData = try await sendS3Request(method: "GET", path: "", queryItems: queryItems)
-                let parser = S3AllKeysParser(data: xmlData)
-                parser.parse()
-                allKeys.append(contentsOf: parser.keys)
-                isTruncated = parser.isTruncated
-                continuationToken = parser.nextContinuationToken
-            }
+            let allKeys = try await listAllKeys(prefix: fileId)
             
             let bucket = await getBucket()
             let maxConcurrentTasks = 10
@@ -794,24 +792,7 @@ public class S3Storage: NetworkStorage, URLSessionDataDelegate {
             if !newParentPrefix.isEmpty && !newParentPrefix.hasSuffix("/") { newParentPrefix += "/" }
             let newPrefix = "\(newParentPrefix)\(folderName)/"
             
-            var allKeys: [String] = []
-            var isTruncated = true
-            var continuationToken: String? = nil
-            
-            while isTruncated {
-                var queryItems = [
-                    URLQueryItem(name: "list-type", value: "2"),
-                    URLQueryItem(name: "prefix", value: fileId)
-                ]
-                if let token = continuationToken { queryItems.append(URLQueryItem(name: "continuation-token", value: token)) }
-                
-                let xmlData = try await sendS3Request(method: "GET", path: "", queryItems: queryItems)
-                let parser = S3AllKeysParser(data: xmlData)
-                parser.parse()
-                allKeys.append(contentsOf: parser.keys)
-                isTruncated = parser.isTruncated
-                continuationToken = parser.nextContinuationToken
-            }
+            let allKeys = try await listAllKeys(prefix: fileId)
             
             let bucket = await getBucket()
             let maxConcurrentTasks = 10
@@ -1315,18 +1296,41 @@ extension S3Storage {
                     prefix += "/"
                 }
                 
-                let queryItems: [URLQueryItem] = [
-                    URLQueryItem(name: "list-type", value: "2"),
-                    URLQueryItem(name: "delimiter", value: "/"),
-                    URLQueryItem(name: "prefix", value: prefix)
-                ]
+                // a listing returns at most 1000 entries: follow the continuation token to the end.
+                // any failed page throws, so listChildren never gets a partial list and deletes nothing
+                var results: [[String: Any]] = []
+                var continuationToken: String? = nil
+                repeat {
+                    var queryItems: [URLQueryItem] = [
+                        URLQueryItem(name: "list-type", value: "2"),
+                        URLQueryItem(name: "delimiter", value: "/"),
+                        URLQueryItem(name: "prefix", value: prefix)
+                    ]
+                    if let token = continuationToken {
+                        queryItems.append(URLQueryItem(name: "continuation-token", value: token))
+                    }
+                    
+                    let xmlData = try await sendS3Request(method: "GET", path: "", queryItems: queryItems)
+                    
+                    let parser = S3ListParser(data: xmlData, currentPrefix: prefix)
+                    guard parser.parse() else {
+                        throw NSError(domain: "S3Storage", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid ListObjectsV2 response"])
+                    }
+                    results += parser.results
+                    
+                    if parser.isTruncated {
+                        // a truncated page without a new token would fetch the same page forever
+                        guard let next = parser.nextContinuationToken, !next.isEmpty, next != continuationToken else {
+                            throw NSError(domain: "S3Storage", code: -1, userInfo: [NSLocalizedDescriptionKey: "Truncated listing without a continuation token"])
+                        }
+                        continuationToken = next
+                    }
+                    else {
+                        continuationToken = nil
+                    }
+                } while continuationToken != nil
                 
-                let xmlData = try await sendS3Request(method: "GET", path: "", queryItems: queryItems)
-                
-                let parser = S3ListParser(data: xmlData, currentPrefix: prefix)
-                parser.parse()
-                
-                return parser.results
+                return results
             })
         } catch {
             os_log("%{public}@", log: log, type: .error, "ListObjectsV2 Error: \(error.localizedDescription)")
@@ -1341,6 +1345,8 @@ class S3ListParser: NSObject, XMLParserDelegate {
     private let parser: XMLParser
     private let currentPrefix: String
     var results: [[String: Any]] = []
+    var isTruncated = false
+    var nextContinuationToken: String? = nil
     
     private var currentElement = ""
     private var currentValue = ""
@@ -1354,7 +1360,8 @@ class S3ListParser: NSObject, XMLParserDelegate {
         self.parser.delegate = self
     }
     
-    func parse() {
+    @discardableResult
+    func parse() -> Bool {
         parser.parse()
     }
     
@@ -1415,11 +1422,24 @@ class S3ListParser: NSObject, XMLParserDelegate {
             case "Size":
                 currentItem?["size"] = Int(value) ?? 0
             case "LastModified":
+                // AWS writes fractional seconds ("2024-01-01T00:00:00.000Z"); some compatible servers do not
                 let formatter = ISO8601DateFormatter()
                 formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                if let date = formatter.date(from: value) {
+                let plain = ISO8601DateFormatter()
+                plain.formatOptions = [.withInternetDateTime]
+                if let date = formatter.date(from: value) ?? plain.date(from: value) {
                     currentItem?["lastModified"] = Int(date.timeIntervalSince1970 * 1000)
                 }
+            default:
+                break
+            }
+        }
+        else {
+            switch elementName {
+            case "IsTruncated":
+                isTruncated = (value.lowercased() == "true")
+            case "NextContinuationToken":
+                nextContinuationToken = value
             default:
                 break
             }
@@ -1444,7 +1464,8 @@ class S3AllKeysParser: NSObject, XMLParserDelegate {
         self.parser.delegate = self
     }
     
-    func parse() {
+    @discardableResult
+    func parse() -> Bool {
         parser.parse()
     }
     

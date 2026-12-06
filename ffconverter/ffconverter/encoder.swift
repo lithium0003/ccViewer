@@ -17,6 +17,8 @@ class Encoder {
     let height = 1080
     //let width = 1280
     //let height = 720
+    
+    let sound_only: Bool
 
     var compressionSession: VTCompressionSession?
     var pxbuffer: CVPixelBuffer?
@@ -28,21 +30,29 @@ class Encoder {
     var subwriter: [WebVTTwriter?] = []
     let dest: URL
     var isLive = true
-    var last_touch: Date?
-    var needWait: Bool {
-        var wait = false
-        for w in writer {
-            if let w {
-                if w.last_write_m3u8 > 1, last_touch == nil {
-                    wait = true
+    var last_touch: Date? = nil
+    
+    func needWait(idx: Int) -> Bool {
+        if writer.isEmpty {
+            return false
+        }
+        if idx < writer.count {
+            if let w = writer[idx] {
+                if w.isFinished {
+                    return false
                 }
-                else {
-                    wait = false
-                    break
+                if w.last_write_m3u8 < 0 {
+                    return false
                 }
+                if last_touch == nil || w.touch_count < 0 {
+                    if w.last_write_m3u8 > 0 {
+                        return true
+                    }
+                }
+                return false
             }
         }
-        return wait
+        return true
     }
     
     class sound_processer {
@@ -160,49 +170,52 @@ class Encoder {
         }
     }
     
-    init?(dest: URL) {
+    init?(dest: URL, soundDevice: Bool) {
         self.dest = dest
+        self.sound_only = soundDevice
         
-        var formatHint: CMFormatDescription? = nil
-        var status = CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_H264, width: Int32(width), height: Int32(height), extensions: nil, formatDescriptionOut: &formatHint)
-        guard status == noErr else {
-            return nil
-        }
-        
-        let sourceImageBufferAttributes = [
-            kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_420YpCbCr8Planar),
-            kCVPixelBufferWidthKey: Int(width),
-            kCVPixelBufferHeightKey: Int(height),
-        ] as CFDictionary
-        status = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: CMVideoCodecType(kCMVideoCodecType_H264), encoderSpecification: nil, imageBufferAttributes: sourceImageBufferAttributes, compressedDataAllocator: kCFAllocatorDefault, outputCallback: self.vt_compression_callback, refcon: Unmanaged.passUnretained(self).toOpaque(), compressionSessionOut: &self.compressionSession)
-        guard status == noErr else {
-            return nil
-        }
-        
-        let avgBitRate = 8 * 1024 * 1024
-        let maxBitRate = 12 * 1024 * 1024
-        let dataRateLimits = [
-            NSNumber(value: maxBitRate / 8),
-            NSNumber(value: 1.0)
-        ]
-        
-        let properties = [
-            kVTCompressionPropertyKey_AverageBitRate: avgBitRate,
-            kVTCompressionPropertyKey_DataRateLimits: dataRateLimits as CFArray,
-            kVTCompressionPropertyKey_AllowOpenGOP: false,
-            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_High_4_1,
-            kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 2.0,
-        ] as CFDictionary
-        status = VTSessionSetProperties(self.compressionSession!, propertyDictionary: properties)
-        guard status == noErr else {
-            return nil
-        }
-        
-        VTCompressionSessionPrepareToEncodeFrames(self.compressionSession!)
-        
-        status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_420YpCbCr8Planar, nil, &pxbuffer)
-        guard status == noErr else {
-            return nil
+        if !soundDevice {
+            var formatHint: CMFormatDescription? = nil
+            var status = CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_H264, width: Int32(width), height: Int32(height), extensions: nil, formatDescriptionOut: &formatHint)
+            guard status == noErr else {
+                return nil
+            }
+            
+            let sourceImageBufferAttributes = [
+                kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_420YpCbCr8Planar),
+                kCVPixelBufferWidthKey: Int(width),
+                kCVPixelBufferHeightKey: Int(height),
+            ] as CFDictionary
+            status = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: CMVideoCodecType(kCMVideoCodecType_H264), encoderSpecification: nil, imageBufferAttributes: sourceImageBufferAttributes, compressedDataAllocator: kCFAllocatorDefault, outputCallback: self.vt_compression_callback, refcon: Unmanaged.passUnretained(self).toOpaque(), compressionSessionOut: &self.compressionSession)
+            guard status == noErr else {
+                return nil
+            }
+            
+            let avgBitRate = 8 * 1024 * 1024
+            let maxBitRate = 12 * 1024 * 1024
+            let dataRateLimits = [
+                NSNumber(value: maxBitRate / 8),
+                NSNumber(value: 1.0)
+            ]
+            
+            let properties = [
+                kVTCompressionPropertyKey_AverageBitRate: avgBitRate,
+                kVTCompressionPropertyKey_DataRateLimits: dataRateLimits as CFArray,
+                kVTCompressionPropertyKey_AllowOpenGOP: false,
+                kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_High_4_1,
+                kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 2.0,
+            ] as CFDictionary
+            status = VTSessionSetProperties(self.compressionSession!, propertyDictionary: properties)
+            guard status == noErr else {
+                return nil
+            }
+            
+            VTCompressionSessionPrepareToEncodeFrames(self.compressionSession!)
+            
+            status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_420YpCbCr8Planar, nil, &pxbuffer)
+            guard status == noErr else {
+                return nil
+            }
         }
     }
     
@@ -211,6 +224,7 @@ class Encoder {
         subtitle_count = subtitle_lng.count
         audios.removeAll()
         writer.removeAll()
+        subwriter.removeAll()
         for i in 0...audio_count {
             if i > 0 {
                 audios += [sound_processer(channel: i)]
@@ -221,11 +235,13 @@ class Encoder {
             } catch {
                 return
             }
-            let w = TS_writer(dest: p, split_time: 6.0, time_hint: 6.0)
+            let w: TS_writer
             if i == 0 {
+                w = TS_writer(dest: p, split_time: 4.0, time_hint: 6.0)
                 w.set_channel(video: 1, audio: 0)
             }
             else {
+                w = TS_writer(dest: p, split_time: 4.0, time_hint: 6.0)
                 w.set_channel(video: 0, audio: 1)
             }
             writer += [w]
@@ -238,8 +254,19 @@ class Encoder {
                 } catch {
                     return
                 }
-                let wt = WebVTTwriter(dest: p, split_time: 20.0, time_hint: 20.0)
+                // same target duration as the main stream: the segments follow its splits
+                let wt = WebVTTwriter(dest: p, time_hint: 6.0)
                 subwriter += [wt]
+            }
+            // the subtitle segments follow the main stream (video, or audio for sound only)
+            let main = sound_only ? 1 : 0
+            if main < writer.count, let w = writer[main] {
+                w.onSegment = { [weak self] t1, t2 in
+                    self?.subwriter.forEach { $0?.close_segment(t1: t1, t2: t2) }
+                }
+                w.onFinalize = { [weak self] in
+                    self?.subwriter.forEach { $0?.finalize() }
+                }
             }
         }
         
@@ -273,27 +300,55 @@ class Encoder {
             }
             sub_str = ",SUBTITLES=\"subs\""
         }
-        content += [
-            "#EXT-X-STREAM-INF:BANDWIDTH=50000000,CODECS=\"avc1.640029, mp4a.40.5\",RESOLUTION=\(width)x\(height),AUDIO=\"aac\"\(sub_str)",
-            "0/stream.m3u8"
-            ]
-        
+        if sound_only {
+            content += [
+                "#EXT-X-STREAM-INF:BANDWIDTH=320000,CODECS=\"mp4a.40.2\"",
+                "1/stream.m3u8"
+                ]
+        }
+        else {
+            content += [
+                "#EXT-X-STREAM-INF:BANDWIDTH=50000000,CODECS=\"avc1.640029, mp4a.40.2\",RESOLUTION=\(width)x\(height),AUDIO=\"aac\"\(sub_str)",
+                "0/stream.m3u8"
+                ]
+        }
+
         Task.detached {
-            while self.isLive {
+            // wait until every stream has its own playlist.
+            // After the decoding has finished (isLive == false), keep waiting a little
+            // so that finish_encode() can write the remaining playlists of short media.
+            var graceCount = 0
+            while true {
                 var done = true
-                for i in 0...(self.audio_count+self.subtitle_count) {
-                    let p = self.dest.appendingPathComponent("\(i)", isDirectory: true)
-                    if !FileManager.default.fileExists(atPath: p.appendingPathComponent("stream.m3u8").path(percentEncoded: false)) {
-                        done = false
-                        break
+                if self.sound_only {
+                    for i in 1...(self.audio_count+self.subtitle_count) {
+                        let p = self.dest.appendingPathComponent("\(i)", isDirectory: true)
+                        if !FileManager.default.fileExists(atPath: p.appendingPathComponent("stream.m3u8").path(percentEncoded: false)) {
+                            done = false
+                            break
+                        }
+                    }
+                }
+                else {
+                    for i in 0...(self.audio_count+self.subtitle_count) {
+                        let p = self.dest.appendingPathComponent("\(i)", isDirectory: true)
+                        if !FileManager.default.fileExists(atPath: p.appendingPathComponent("stream.m3u8").path(percentEncoded: false)) {
+                            done = false
+                            break
+                        }
                     }
                 }
                 
-                if !done {
-                    sleep(1)
-                    continue
+                if done {
+                    break
                 }
-                break
+                if !self.isLive {
+                    graceCount += 1
+                    if graceCount > 10 {
+                        break
+                    }
+                }
+                sleep(1)
             }
             
             let m3u8file = OutputStream(url: self.dest.appendingPathComponent("stream.m3u8"), append: false)
@@ -308,6 +363,7 @@ class Encoder {
     }
     
     func encode_frame(src_data: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, src_linesizes: UnsafeMutablePointer<Int32>?, src_height: Int32, pts: Double, key: Bool) {
+        if sound_only { return }
         guard let pxbuffer = pxbuffer else {
             return
         }
@@ -363,9 +419,6 @@ class Encoder {
             sourceFrameRefcon: nil,
             infoFlagsOut: nil)
         
-        for sub in subwriter {
-            sub?.split_check(pts: pts)
-        }
     }
     
     func encode_sound(channel: Int, pcm_data: UnsafeBufferPointer<UInt8>, pts: Double) {
@@ -377,10 +430,7 @@ class Encoder {
             }
             self.audios[channel].sound_buffer.append(pcm_data)
             let sample_size = Double(MemoryLayout<Float>.size)
-            self.audios[channel].sound_pts = pts - Double(self.audios[channel].sound_buffer.count)/(sample_size*2)/self.audios[channel].sound_fq
-            if self.audios[channel].sound_buffer.count < Int(0.1*sample_size*2*self.audios[channel].sound_fq) {
-                return
-            }
+            self.audios[channel].sound_pts = pts + Double(pcm_data.count - self.audios[channel].sound_buffer.count)/(sample_size*2)/self.audios[channel].sound_fq
         }
         group.wait()
         audios[channel].process_sound(writer: writer[channel+1])
@@ -390,19 +440,42 @@ class Encoder {
         subwriter[channel]?.write_text(caption: text, pts_start: pts_start, pts_end: pts_end)
     }
     
+    // Finalize one stream (0: video, 1...: audio) when its input has ended.
+    // Needed for media shorter than one segment: otherwise the stream has no playlist yet,
+    // the master playlist is never written, and the other streams wait for the receiver forever.
+    func finish_stream(idx: Int) {
+        guard idx >= 0, idx < writer.count, let w = writer[idx], !w.finalized else {
+            return
+        }
+        if idx == 0 {
+            if sound_only {
+                return
+            }
+            if let compressionSession {
+                VTCompressionSessionCompleteFrames(compressionSession, untilPresentationTimeStamp: .invalid)
+            }
+        }
+        else if idx - 1 < audios.count {
+            audios[idx - 1].process_sound(writer: w, final: true)
+        }
+        w.finalize()
+    }
+
     func finish_encode() {
         print("finish_encode()")
         Task {
-            guard let compressionSession = self.compressionSession else {
-                return
+            if !sound_only {
+                guard let compressionSession = self.compressionSession else {
+                    return
+                }
+                VTCompressionSessionCompleteFrames(compressionSession, untilPresentationTimeStamp: .invalid)
+                VTCompressionSessionInvalidate(compressionSession)
             }
-            VTCompressionSessionCompleteFrames(compressionSession, untilPresentationTimeStamp: .invalid)
-            VTCompressionSessionInvalidate(compressionSession)
             self.compressionSession = nil
             
             if self.audio_count >= 0 {
                 for channel in 0...self.audio_count {
-                    if let writer = self.writer[channel] {
+                    if let writer = self.writer[channel], !writer.finalized {
                         if channel > 0 {
                             self.audios[channel-1].process_sound(writer: writer, final: true)
                         }
@@ -520,23 +593,13 @@ class Encoder {
             let pts_frame = CMSampleBufferGetPresentationTimeStamp(frame)
             let dts_frame = CMSampleBufferGetDecodeTimeStamp(frame)
             
-            let pts: CMTime?
-            if CMTIME_IS_VALID(pts_frame) {
-                pts = pts_frame
-            }
-            else {
-                pts = nil
-            }
-            let dts: CMTime?
-            if CMTIME_IS_VALID(dts_frame) {
-                dts = dts_frame
-            }
-            else {
-                dts = nil
-            }
+            let pts: CMTime? = CMTIME_IS_VALID(pts_frame) ? pts_frame : nil
+            let dts: CMTime? = CMTIME_IS_VALID(dts_frame) ? dts_frame : nil
             
             for writer in encoder.writer {
-                writer?.write_video(PS_stream: elementaryStream, PTS: pts, DTS: dts, keyframe: isIFrame)
+                if writer?.video_count ?? 0 > 0 {
+                    writer?.write_video(PS_stream: elementaryStream, PTS: pts, DTS: dts, keyframe: isIFrame)
+                }
             }
         }
     }

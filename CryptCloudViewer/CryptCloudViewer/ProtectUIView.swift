@@ -11,6 +11,8 @@ import LocalAuthentication
 struct ProtectUIView: View {
     @Binding var locked: Bool
     @State var text = ""
+    @State var showResetAlert = false
+    @State var isResetting = false
 
     func getKeyChain(key: String) -> String? {
         
@@ -34,7 +36,13 @@ struct ProtectUIView: View {
         }
     }
 
+    var allowDeviceAuth: Bool {
+        getKeyChain(key: "allowDeviceAuth") != "false"
+    }
+
     func authenticate() async {
+        guard allowDeviceAuth else { return }
+        
         let context = LAContext()
         var error: NSError?
 
@@ -57,7 +65,9 @@ struct ProtectUIView: View {
             ZStack {
                 Color.black
                     .ignoresSafeArea()
-                VStack {
+                VStack(spacing: 16) {
+                    Spacer()
+                    
                     Text("Require authentication")
                         .foregroundStyle(.white)
                     SecureField("password", text: $text)
@@ -72,18 +82,46 @@ struct ProtectUIView: View {
                     Button {
                         if let password = getKeyChain(key: "password"), password == text {
                             locked = false
-                        }
-                        Task {
-                            await authenticate()
+                        } else if allowDeviceAuth {
+                            Task {
+                                await authenticate()
+                            }
                         }
                     } label: {
                         Text("Run Application")
                     }
+                    
+                    Spacer()
+                    
+                    Button(role: .destructive) {
+                        showResetAlert = true
+                    } label: {
+                        Text("Forgot password? Reset all data")
+                            .font(.footnote)
+                    }
+                    .disabled(isResetting)
+                    .padding(.bottom, 16)
                 }
                 .padding()
             }
             .task {
                 await authenticate()
+            }
+            .alert("Reset All Data", isPresented: $showResetAlert) {
+                Button("Delete All & Reset", role: .destructive) {
+                    isResetting = true
+                    Task {
+                        // the message promises the files in Local storage go too
+                        await SettingUIView.doFactoryReset()
+                        isResetting = false
+                        locked = false
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    showResetAlert = false
+                }
+            } message: {
+                Text("This will permanently delete all saved credentials, settings, cached data, and files in Local storage, including the app password. You will need to sign in again.")
             }
         }
     }

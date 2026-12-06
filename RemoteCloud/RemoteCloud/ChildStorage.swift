@@ -774,3 +774,24 @@ public class ChildStorage: RemoteStorageBase {
         return false
     }
 }
+
+extension InputStream {
+    // Read until the buffer is full or the stream ends. read() may return fewer bytes than asked for
+    // in the middle of a stream; the encryption loops take a short block as the last one, so a short
+    // read there would end (or corrupt) the encrypted file early.
+    // Returns the bytes read: less than maxLength only at the end of the stream, or -1 on an error.
+    func readFully(_ buffer: UnsafeMutablePointer<UInt8>, maxLength: Int) -> Int {
+        var total = 0
+        while total < maxLength {
+            let n = read(buffer + total, maxLength: maxLength - total)
+            if n < 0 {
+                return -1
+            }
+            if n == 0 {
+                break
+            }
+            total += n
+        }
+        return total
+    }
+}

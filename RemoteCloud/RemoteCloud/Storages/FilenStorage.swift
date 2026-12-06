@@ -1283,10 +1283,14 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         var encryptedLen = 0
         var pos: [Int] = []
         repeat {
-            len = input.read(&buffer, maxLength: buffer.count)
+            len = input.readFully(&buffer, maxLength: buffer.count)
             if len < 0 {
                 print(input.streamError ?? "")
                 return nil
+            }
+            if len == 0 {
+                // no empty chunk: after the last full one, or for an empty file (sent with upload/empty)
+                break
             }
             let plainData = Data(buffer[0..<len])
             CC_SHA512_Update(&context, &buffer, CC_LONG(len))
@@ -1406,12 +1410,14 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         guard let metadata = await encodeMetadata(key: key, metadata: String(data: metadataData, encoding: .utf8)!) else { return nil }
         let hashFilename = hashFn(uploadname)
         
-        var request: URLRequest = URLRequest(url: URL(string: "https://gateway.filen.io/v3/upload/done")!)
+        // an empty file has no chunk and is registered with upload/empty instead of upload/done
+        let endpoint = chunks > 0 ? "done" : "empty"
+        var request: URLRequest = URLRequest(url: URL(string: "https://gateway.filen.io/v3/upload/\(endpoint)")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(await apiKey())", forHTTPHeaderField: "Authorization")
         
-        let jsondata: [String: Any] = [
+        let jsondata: [String: Any] = chunks > 0 ? [
             "uuid": fileUUID,
             "name": nameEncrypted,
             "nameHashed": hashFilename,
@@ -1422,6 +1428,15 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
             "metadata": metadata,
             "version": 3,
             "uploadKey": uploadKey,
+        ] : [
+            "uuid": fileUUID,
+            "name": nameEncrypted,
+            "nameHashed": hashFilename,
+            "size": sizeEncrypted,
+            "parent": targetParentId,
+            "mime": mimeEncrypted,
+            "metadata": metadata,
+            "version": 3,
         ]
         guard let postData = try? JSONSerialization.data(withJSONObject: jsondata) else { return nil }
         request.httpBody = postData

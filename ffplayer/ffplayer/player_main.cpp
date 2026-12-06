@@ -1,23 +1,24 @@
-//
-//  player_main.c
-//  fftest
-//
-//  Created by rei8 on 2019/10/18.
-//  Copyright © 2019 lithium03. All rights reserved.
-//
+#include "player_main.hpp"
+#include "player_param.hpp"
 
-#include "player_main.h"
-#include "player_param.h"
+#include <cstring>
 
-#include <string.h>
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
+
 #include <libavutil/avutil.h>
 #include <libavcodec/avcodec.h>
+
+#ifdef __cplusplus
+}
+#endif /* __cplusplus */
 
 int averror_eof = AVERROR_EOF;
 int averror_exit = AVERROR_EXIT;
 
-void *make_arg(char *name,
-               char *paletteStr,
+void *make_arg(const char *name,
+               const char *paletteStr,
                double latency,
                double partial_start,
                double start_skip,
@@ -27,9 +28,9 @@ void *make_arg(char *name,
                int arib_convert_text,
                void *object,
                int(*read_packet)(void *opaque, unsigned char *buf, int buf_size),
-               long long(*seek)(void *opaque, long long offset, int whence),
+               int64_t(*seek)(void *opaque, int64_t offset, int whence),
                void(*cancel)(void *opaque),
-               void(*draw_pict)(void *opaque, unsigned char **images, int width, int height, int *linesizes, double t),
+               void(*draw_pict)(void *opaque, unsigned char **images, int width, int height, float aspect_ratio, int *linesizes, double t),
                double(*set_duration)(void *opaque, double duration),
                void(*set_soundonly)(void *opaque, int value),
                int(*sound_play)(void *opaque),
@@ -82,13 +83,13 @@ const char *ABORT_STR = "ABORT";
 int run_play(void *arg)
 {
     struct stream_param *param = (struct stream_param *)arg;
-    
+
     setParam(param);
 
     av_packet_from_data(&flush_pkt, (uint8_t *)FLUSH_STR, (int)strlen(FLUSH_STR));
     av_packet_from_data(&eof_pkt, (uint8_t *)EOF_STR, (int)strlen(EOF_STR));
     av_packet_from_data(&abort_pkt, (uint8_t *)ABORT_STR, (int)strlen(ABORT_STR));
-    
+
     createParseThread(param);
 
     return 0;
@@ -97,9 +98,9 @@ int run_play(void *arg)
 int run_finish(void *arg)
 {
     struct stream_param *param = (struct stream_param *)arg;
-    
+
     int status = waitParseThread(param);
-    
+
     freeParam(param);
     av_freep(&arg);
 
@@ -153,4 +154,16 @@ int set_latency(void *arg, double latency)
     struct stream_param *param = (struct stream_param *)arg;
     param->latency = latency;
     return 0;
+}
+
+void *get_object(void *arg)
+{
+    struct stream_param *param = (struct stream_param *)arg;
+    return param->stream;
+}
+
+void set_object(void *arg, void *ptr)
+{
+    struct stream_param *param = (struct stream_param *)arg;
+    param->stream = ptr;
 }

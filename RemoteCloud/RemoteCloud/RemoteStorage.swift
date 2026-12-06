@@ -501,7 +501,7 @@ public class CloudFactory {
         await storageList.delete(tagname) { p in
             if let p {
                 await p.logout()
-                let depended = await getKeyChain(cond: "^\(tagname)_depended")
+                let depended = await getKeyChain(prefix: "\(tagname)_depended")
                 for (key, dep) in depended {
                     if let s = String(data: dep, encoding: .utf8) {
                         await delStorage(tagname: s)
@@ -549,12 +549,9 @@ public class CloudFactory {
         }.value
     }
     
-    func getKeyChain(cond: String) async -> [String: Data] {
+    // the keychain items whose account starts with prefix (a storage name may hold any character, so no regex)
+    func getKeyChain(prefix: String) async -> [String: Data] {
         return await Task.detached {
-            guard let regex = try? NSRegularExpression(pattern: cond, options: []) else {
-                return [:]
-            }
-            
             let dic: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                       kSecReturnAttributes as String: kCFBooleanTrue as Any,
                                       kSecReturnData as String: kCFBooleanTrue as Any,
@@ -570,7 +567,7 @@ public class CloudFactory {
                 if let result = data as? [[String: Any]] {
                     for item in result {
                         if let account = item[kSecAttrAccount as String] as? String {
-                            if regex.numberOfMatches(in: account, options: [], range: NSRange(location: 0, length: account.count)) != 0 {
+                            if account.hasPrefix(prefix) {
                                 if let d = item[kSecValueData as String] as? Data {
                                     ret[account] = d
                                 }
@@ -1047,12 +1044,17 @@ public actor Semaphore {
             let v = await group.next()!
             group.cancelAll()
             if v == .timeout {
+                guard let waiter = waiters.removeValue(forKey: id) else {
+                    // signal() handed the slot to this waiter at the same moment as the timeout:
+                    // the slot is ours, and the caller must signal() it later
+                    return .success
+                }
+                // still waiting: give the slot back, and let the waiting task end
                 OSAtomicIncrement64(&value)
                 if let i = idlist.firstIndex(of: id) {
                     idlist.remove(at: i)
                 }
-                waiters[id]?.resume()
-                waiters.removeValue(forKey: id)
+                waiter.resume()
             }
             return v
         }

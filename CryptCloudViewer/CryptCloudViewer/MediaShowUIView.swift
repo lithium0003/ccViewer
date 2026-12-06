@@ -125,7 +125,7 @@ class CustomPlayer: NSObject {
         return player
     }()
     let queue = DispatchQueue(label: "load_items")
-    var playItems = [[String: Any]]() {
+    var playItems = [RemoteItem]() {
         didSet {
             playIndex = Array(0..<playItems.count)
             if shuffle {
@@ -134,6 +134,7 @@ class CustomPlayer: NSObject {
         }
     }
     var playIndex = [Int]()
+    var curIdx = 0
     var loop: Bool {
         UserDefaults.standard.bool(forKey: "loop")
     }
@@ -141,7 +142,7 @@ class CustomPlayer: NSObject {
         UserDefaults.standard.bool(forKey: "shuffle")
     }
     var customDelegate = [URL: [CustomAVARLDelegate]]()
-    var infoItems = [URL: [String: Any]]()
+    var infoItems = [URL: RemoteItem]()
     
     func getURL(storage: String, fileId: String) -> URL {
         var allowedCharacterSet = CharacterSet.alphanumerics
@@ -167,12 +168,13 @@ class CustomPlayer: NSObject {
         return asset
     }
     
-    func PrepareAVPlayerItem(itemIndex: Int) async {
+    // returns false when the item could not be enqueued
+    func PrepareAVPlayerItem(itemIndex: Int) async -> Bool {
         let item = playItems[itemIndex]
-        let storage = item["storage"] as! String
-        let id = item["id"] as! String
+        let storage = item.storage
+        let id = item.id
         guard let remoteItem = await CloudFactory.shared.data.getData(storage: storage, fileId: id)?.getItem(), let uti = UTType(filenameExtension: remoteItem.ext), uti.conforms(to: .movie) || uti.conforms(to: .video) || uti.conforms(to: .audio) else {
-            return
+            return false
         }
         let url = getURL(storage: storage, fileId: id)
         infoItems[url] = item
@@ -204,7 +206,8 @@ class CustomPlayer: NSObject {
                     if start {
                         player.play()
                     }
-                    
+                    return true
+
                 default:
                     // Handle all other cases
                     break
@@ -214,19 +217,15 @@ class CustomPlayer: NSObject {
         catch {
             print(error)
         }
+        return false
     }
     
     @objc func didPlayToEndTime(_ notification: Notification) {
         print("didPlayToEndTime")
-        if let asset = player.currentItem?.asset as? AVURLAsset, let delegate = customDelegate[asset.url]?.last, let item = delegate.item {
+        // use the item that has ended: the queue may already have advanced to the next one
+        if let asset = (notification.object as? AVPlayerItem)?.asset as? AVURLAsset, let delegate = customDelegate[asset.url]?.last, let item = delegate.item {
             Task {
                 await CloudFactory.shared.mark.setMark(storage: item.storage, targetID: item.id, parentID: item.parent, position: 1.0)
-            }
-        }
-        if player.items().count == 1, loop {
-            playIndex = Array(0..<playItems.count)
-            if shuffle {
-                playIndex.shuffle()
             }
         }
         Task {
@@ -234,10 +233,29 @@ class CustomPlayer: NSObject {
         }
     }
 
+    // curIdx points to the next entry of playIndex to be enqueued
+    // An item that cannot be played is skipped, so that the playback does not stop there.
+    // Gives up after trying the whole list once.
     func enqueuePlayItem() async {
-        if let next = playIndex.first {
-            await PrepareAVPlayerItem(itemIndex: next)
-            playIndex = Array(playIndex.dropFirst())
+        var tries = 0
+        while tries < playIndex.count {
+            if curIdx >= playIndex.count {
+                if loop, !playIndex.isEmpty {
+                    if shuffle {
+                        playIndex.shuffle()
+                    }
+                    curIdx = 0
+                }
+                else {
+                    return
+                }
+            }
+            let i = playIndex[curIdx]
+            curIdx += 1
+            tries += 1
+            if await PrepareAVPlayerItem(itemIndex: i) {
+                return
+            }
         }
     }
     
@@ -332,7 +350,9 @@ class PlayerManager: NSObject, AVPlayerViewControllerDelegate {
             let commandCenter = MPRemoteCommandCenter.shared()
             if player != nil {
                 UIApplication.shared.beginReceivingRemoteControlEvents()
-                AudioSessionManager.shared.activateSession()
+                Task {
+                    await AudioSessionManager.shared.activateSession()
+                }
 
                 commandCenter.nextTrackCommand.addTarget { [weak self] event in
                     self?.player?.player.advanceToNextItem()
@@ -350,7 +370,9 @@ class PlayerManager: NSObject, AVPlayerViewControllerDelegate {
                 commandCenter.nextTrackCommand.removeTarget(nil)
                 commandCenter.previousTrackCommand.removeTarget(nil)
 
-                AudioSessionManager.shared.deactivateSession()
+                Task {
+                    await AudioSessionManager.shared.deactivateSession()
+                }
                 UIApplication.shared.endReceivingRemoteControlEvents()
             }
             playerViewController?.allowsPictureInPicturePlayback = false
@@ -393,8 +415,8 @@ class PlayerManager: NSObject, AVPlayerViewControllerDelegate {
 }
 
 struct MediaShowUIView: View {
-    let storages: [String]
-    let fileids: [String]
+    let items: [RemoteItem]
+    let initIdx: Int
     @State var isLoading = false
     @Environment(\.dismiss) private var dismiss
     @State var player: AVPlayer? = nil
@@ -536,14 +558,11 @@ struct MediaShowUIView: View {
                 .store(in: &cancellables)
 
             let newplayer = CustomPlayer()
-            var items: [[String: Any]] = []
-            for (storage, fileid) in zip(storages, fileids) {
-                items.append(["storage": storage, "id": fileid])
-            }
             newplayer.playItems = items
             PlayerManager.shared.player = newplayer
             await Task.yield()
 
+            newplayer.curIdx = newplayer.playIndex.firstIndex(of: initIdx) ?? 0
             await newplayer.enqueuePlayItem()
             await newplayer.enqueuePlayItem()
         }
@@ -551,5 +570,5 @@ struct MediaShowUIView: View {
 }
 
 #Preview {
-    MediaShowUIView(storages: ["Local"], fileids: [""])
+    MediaShowUIView(items: [], initIdx: 0)
 }
