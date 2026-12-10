@@ -21,22 +21,43 @@ struct WebDAVLoginView: View {
     @State var textURI = ""
     @State var textUser = ""
     @State var textPass = ""
+    @State var showPassword = false
+    /// signing in again: the server and the user stay as they are
+    var presetURI: String? = nil
+    var presetUser = ""
 
     var body: some View {
         ZStack {
             Form {
                 Section("URL") {
                     TextField("https://localhost/webdav/", text: $textURI)
+                        .disabled(presetURI != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }
                 Section("Username") {
                     TextField("(Optional)", text: $textUser)
+                        .disabled(presetURI != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }
                 Section("Password") {
-                    SecureField("(Optional)", text: $textPass)
+                    HStack {
+                        if showPassword {
+                            TextField("(Optional)", text: $textPass)
+                                .textInputAutocapitalization(.never)
+                                .disableAutocorrection(true)
+                        } else {
+                            SecureField("(Optional)", text: $textPass)
+                        }
+                        Button {
+                            showPassword.toggle()
+                        } label: {
+                            Image(systemName: showPassword ? "eye.slash" : "eye")
+                                .tint(showPassword ? .accentColor : .gray)
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
                 Button("Connect") {
                     if textURI.isEmpty {
@@ -65,6 +86,12 @@ struct WebDAVLoginView: View {
                     }
                     .scaleEffect(3)
                     .cornerRadius(10)
+            }
+        }
+        .onAppear {
+            if let presetURI, textURI.isEmpty {
+                textURI = presetURI
+                textUser = presetUser
             }
         }
         .onDisappear {
@@ -157,6 +184,8 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
         }
         
         guard challenge.previousFailureCount < 3 else {
+            // the server keeps refusing the saved user and password
+            reauthRefused = true
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
@@ -223,6 +252,97 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
             }
         }
         return authRet
+    }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        reauthRefused
+    }
+    
+    /// answers the challenges of one request with a user and password which are not saved yet
+    final class TrialCredential: NSObject, URLSessionTaskDelegate {
+        let user: String
+        let pass: String
+        init(user: String, pass: String) {
+            self.user = user
+            self.pass = pass
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            let authMethod = challenge.protectionSpace.authenticationMethod
+            guard authMethod == NSURLAuthenticationMethodHTTPBasic || authMethod == NSURLAuthenticationMethodHTTPDigest else {
+                completionHandler(.performDefaultHandling, nil)
+                return
+            }
+            guard challenge.previousFailureCount < 1 else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            completionHandler(.useCredential, URLCredential(user: user, password: pass, persistence: .none))
+        }
+    }
+    
+    /// The new password is tried on its own request, and saved only when the server takes it.
+    func reauthCallback(_ uri: String, _ user: String, _ pass: String) async -> Bool {
+        let savedURI = await accessURI()
+        let savedUser = await accessUsername()
+        guard let url = URL(string: savedURI) else {
+            lastAuthError = "Could not sign in to the server."
+            return false
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PROPFIND"
+        request.setValue("0", forHTTPHeaderField: "Depth")
+        // a session of its own: the shared one would answer with the credential it remembers
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (_, response) = try? await session.data(for: request, delegate: TrialCredential(user: savedUser, pass: pass)),
+              let status = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(status) else {
+            lastAuthError = "Could not sign in to the server."
+            return false
+        }
+        let _ = await setKeyChain(key: "\(storageName ?? "")_accessPassword", value: pass)
+        cache_accessPassword = pass
+        // forget the refused credential the shared session keeps for this server
+        if let host = url.host {
+            for (space, creds) in URLCredentialStorage.shared.allCredentials where space.host == host {
+                for (_, cred) in creds {
+                    URLCredentialStorage.shared.remove(cred, for: space)
+                }
+            }
+        }
+        reauthRefused = false
+        return true
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        lastAuthError = nil
+        let uri = await accessURI()
+        let user = await accessUsername()
+        let ret = await withCheckedContinuation { authContinuation in
+            Task {
+                let presentRet = await withCheckedContinuation { continuation in
+                    callback(WebDAVLoginView(authContinuation: authContinuation, callback: reauthCallback, onDismiss: {
+                        authContinuation.resume(returning: false)
+                    }, presetURI: uri, presetUser: user), continuation)
+                }
+                guard presentRet else {
+                    authContinuation.resume(returning: false)
+                    return
+                }
+            }
+        }
+        if ret {
+            return .success
+        }
+        if let lastAuthError {
+            return .failed(lastAuthError)
+        }
+        return .cancelled
     }
     
     public override func logout() async {
@@ -456,10 +576,33 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 request.httpBody = reqStr.data(using: .utf8)
                 
                 guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: self) else {
+                    // the challenge was given up: the same password would only be refused again
+                    if reauthRefused {
+                        throw RetryError.Failed
+                    }
                     throw RetryError.Retry
                 }
                 // only a 207 multistatus is a listing: an error page must not be taken for an empty folder
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 401 {
+                    reauthRefused = true
+                }
+                else if status == 207 {
+                    reauthRefused = false
+                }
+                else if status == 404 || status == 403 {
+                    // some servers (pCloud) do not ask again for a wrong password, and answer as if nothing was there.
+                    // The address the storage was added with did answer then: when it is refused too, it is the sign-in
+                    if path == "" {
+                        reauthRefused = true
+                    }
+                    else if (try? await checkServer(uri: accessURI())) == false {
+                        reauthRefused = true
+                    }
+                    if reauthRefused {
+                        os_log("%{public}@", log: log, type: .error, "listFolder(WebDAV:\(storageName ?? "")) the base address is refused")
+                    }
+                }
                 guard status == 207 else {
                     os_log("%{public}@", log: log, type: .error, "listFolder(WebDAV:\(storageName ?? "")) status \(status)")
                     if status == 429 || status >= 500 {
@@ -540,7 +683,12 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                     throw RetryError.Retry
                 }
                 guard httpResponse.statusCode == 200 else {
-                    throw RetryError.Retry
+                    os_log("%{public}@", log: log, type: .error, "checkAcceptRange(WebDAV:\(storageName ?? "")) status \(httpResponse.statusCode)")
+                    // an answer about this file or the sign-in would only repeat
+                    if httpResponse.statusCode == 429 || httpResponse.statusCode >= 500 {
+                        throw RetryError.Retry
+                    }
+                    throw RetryError.Failed
                 }
                 guard let accept = httpResponse.allHeaderFields["Accept-Ranges"] as? String ?? httpResponse.allHeaderFields["accept-ranges"] as? String else {
                     acceptRange = false
@@ -550,7 +698,8 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
             }, semaphore: checkSemaphore, maxCall: 1)
         }
         catch {
-            acceptRange = false
+            // the server did not say: stay undecided, and ask again with the next read.
+            // (Deciding "no ranges" here would make every later read of this storage load whole files.)
             return
         }
     }
@@ -590,8 +739,24 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                     request.setValue("bytes=\(s)-\(s+length!-1)", forHTTPHeaderField: "Range")
                 }
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request, delegate: self) else {
+                guard let (answer, response) = try? await URLSession.shared.data(for: request, delegate: self) else {
                     throw RetryError.Retry
+                }
+                // the body of an error answer (not found, refused...) is not a part of the file
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 206 || status == 200 else {
+                    os_log("%{public}@", log: log, type: .error, "readFile(WebDAV:\(storageName ?? "")) status \(status)")
+                    if status == 429 || status >= 500 {
+                        throw RetryError.Retry
+                    }
+                    return nil
+                }
+                var data = answer
+                if status == 200, s > 0 || length != nil {
+                    // the range was ignored and this is the whole file: take the part
+                    guard s <= Int64(data.count) else { return nil }
+                    let end = length.map { min(Int(s + $0), data.count) } ?? data.count
+                    data = data.subdata(in: Int(s)..<end)
                 }
                 if let length, data.count != length {
                     throw RetryError.Retry
@@ -638,11 +803,22 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 do {
                     return try await withThrowingTaskGroup(of: Data?.self) { group in
                         group.addTask { [self] in
-                            guard let (data, _) = try? await URLSession.shared.data(for: request, delegate: self) else {
+                            guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: self) else {
                                 throw RetryError.Retry
+                            }
+                            // the body of an error answer (not found, refused...) is not the file:
+                            // it must not go to the cache, and is shorter than the part asked for
+                            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                            guard status == 200 else {
+                                os_log("%{public}@", log: self.log, type: .error, "readFile(WebDAV:\(self.storageName ?? "")) status \(status)")
+                                if status == 429 || status >= 500 {
+                                    throw RetryError.Retry
+                                }
+                                return nil
                             }
                             await CloudFactory.shared.cache.saveFile(storage: self.storageName!, id: fileId, data: data)
                             let s = Int(start ?? 0)
+                            guard s <= data.count else { return nil }
                             if let len = length, s+Int(len) < data.count {
                                 return data.subdata(in: s..<(s+Int(len)))
                             } else {
@@ -677,6 +853,9 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
             }
         } else {
             await checkAcceptRange(fileId: fileId)
+            guard acceptRange != nil else {
+                return nil
+            }
             return try await readFile(fileId: fileId, start: start, length: length)
         }
     }

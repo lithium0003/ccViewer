@@ -147,6 +147,13 @@ actor SftpConnection {
         throw SSHError.sftpError(sftpErrorCode)
     }
     
+    /// The server refused the password or the key at the last connect. Not set by a server that cannot be reached.
+    private(set) var authRejected = false
+    
+    func clearAuthRejected() {
+        authRejected = false
+    }
+    
     func setConnectionInfo(_ info: SSHConfig) {
         connectionInfo = info
     }
@@ -262,6 +269,7 @@ actor SftpConnection {
             if importRc != SSH_OK {
                 let e = String(cString: ssh_get_error(UnsafeMutableRawPointer(sshSession)))
                 disconnect()
+                authRejected = true
                 throw SSHError.authError("Importing private key failed: \(e)")
             }
             defer { if let k = privkey { ssh_key_free(k) } }
@@ -274,9 +282,11 @@ actor SftpConnection {
             if rc != SSH_AUTH_SUCCESS.rawValue {
                 let e = String(cString: ssh_get_error(UnsafeMutableRawPointer(sshSession)))
                 disconnect()
+                authRejected = true
                 throw SSHError.authError("Failed to authenticate with public key: \(e)")
             }
             print("Public Key Authentication Success.")
+            authRejected = false
         }
         else {
             print("Trying Password Authentication...")
@@ -289,9 +299,11 @@ actor SftpConnection {
             if rc != SSH_AUTH_SUCCESS.rawValue {
                 let e = String(cString: ssh_get_error(UnsafeMutableRawPointer(sshSession)))
                 disconnect()
+                authRejected = true
                 throw SSHError.authError("Failed to authenticate with password: \(e)")
             }
             print("Password Authentication Success.")
+            authRejected = false
         }
         
         sftpSession = sftp_new(sshSession)
@@ -647,6 +659,32 @@ extension SftpConnection {
         return (privateKeyStr, publicKeyOpenSSH)
     }
     
+    /// The public key of a private key, as a line for authorized_keys.
+    /// A key protected by a passphrase needs that passphrase.
+    static func publicKeyOpenSSH(privateKey: String, passphrase: String) throws -> String {
+        var key: ssh_key?
+        let importRc = privateKey.withCString { keyPtr in
+            passphrase.isEmpty
+                ? ssh_pki_import_privkey_base64(keyPtr, nil, nil, nil, &key)
+                : passphrase.withCString { ssh_pki_import_privkey_base64(keyPtr, $0, nil, nil, &key) }
+        }
+        guard importRc == SSH_OK, let key else {
+            throw SSHError.keyError("Could not read the private key. Check the passphrase.")
+        }
+        defer { ssh_key_free(key) }
+        
+        var pubKeyChar: UnsafeMutablePointer<CChar>?
+        guard ssh_pki_export_pubkey_base64(key, &pubKeyChar) == SSH_OK, let pubKeyChar else {
+            throw SSHError.keyError("Failed to export public key")
+        }
+        defer { ssh_string_free_char(pubKeyChar) }
+        // "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256"...
+        guard let typeChar = ssh_key_type_to_char(ssh_key_type(key)) else {
+            throw SSHError.keyError("Unknown key type")
+        }
+        return "\(String(cString: typeChar)) \(String(cString: pubKeyChar)) CryptCloudViewer"
+    }
+    
     private func resolve(_ path: String) -> String {
         let root = connectionInfo.rootPath
         
@@ -674,6 +712,10 @@ struct SftpLoginView: View {
     let authContinuation: CheckedContinuation<Bool, Never>
     let callback: (SSHConfig, @escaping (String) async -> Bool) async -> String?
     let onDismiss: () -> Void
+    /// Signing in again to a registered storage: the server is the one of this config and cannot be changed,
+    /// only the password or the key is entered anew
+    var preset: SSHConfig? = nil
+    @State private var presetApplied = false
     @State private var ok = false
     @State private var errorMessage = ""
     @State private var isErrorAlertPresent = false
@@ -729,6 +771,7 @@ struct SftpLoginView: View {
                             .disableAutocorrection(true)
                     }
                 }
+                .disabled(preset != nil)
 
                 Picker("Authentication", selection: $authMethod) {
                     ForEach(AuthMethod.allCases, id: \.self) { method in
@@ -780,6 +823,15 @@ struct SftpLoginView: View {
                         }
                         
                         SecureField("Passphrase (Optional)", text: $passphrase)
+                        
+                        // the public key of the loaded key, e.g. after it was lost from authorized_keys
+                        if !privateKeyString.isEmpty {
+                            Button {
+                                copyPublicKey()
+                            } label: {
+                                Label("Copy Public Key", systemImage: "doc.on.doc")
+                            }
+                        }
                     }
                     
                     Section {
@@ -861,6 +913,20 @@ struct SftpLoginView: View {
                     .shadow(radius: 10)
             }
         }
+        .onAppear {
+            guard let preset, !presetApplied else { return }
+            presetApplied = true
+            hostname = preset.hostname
+            port = "\(preset.port)"
+            username = preset.username
+            rootPath = preset.rootPath
+            // the saved key stays loaded (the server may just have lost it); a password is typed again
+            if !preset.privateKeyString.isEmpty {
+                authMethod = .publicKey
+                privateKeyString = preset.privateKeyString
+                passphrase = preset.passphrase
+            }
+        }
         .onDisappear {
             if ok { return }
             hostKeyContinuation?.resume(returning: false)
@@ -926,6 +992,17 @@ struct SftpLoginView: View {
             
             UIPasteboard.general.string = keys.publicKeyOpenSSH
             
+            isPublicKeyCopiedAlertPresent = true
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    private func copyPublicKey() {
+        do {
+            let publicKey = try SftpConnection.publicKeyOpenSSH(privateKey: privateKeyString, passphrase: passphrase)
+            publicKeyString = publicKey
+            UIPasteboard.general.string = publicKey
             isPublicKeyCopiedAlertPresent = true
         } catch {
             showError(error.localizedDescription)
@@ -1127,6 +1204,89 @@ public class SftpStorage: NetworkStorage {
             }
         }
         return authRet
+    }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        for conn in connections {
+            if await conn.authRejected {
+                return true
+            }
+        }
+        return false
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        // loads the saved config
+        guard await checkToken(), let current = sshconfig else {
+            return .failed("This storage has no saved server.")
+        }
+        var preset = current
+        preset.password = ""
+        let ok = await withCheckedContinuation { authContinuation in
+            Task {
+                let presentRet = await withCheckedContinuation { continuation in
+                    callback(SftpLoginView(authContinuation: authContinuation, callback: reauthCallback, onDismiss: {
+                        authContinuation.resume(returning: false)
+                    }, preset: preset), continuation)
+                }
+                guard presentRet else {
+                    authContinuation.resume(returning: false)
+                    return
+                }
+            }
+        }
+        // a refused password or key is shown in the form, where the user tries again or leaves
+        return ok ? .success : .cancelled
+    }
+    
+    /// Tries the new password or key on a connection of its own. The saved config and the connections
+    /// in use are replaced only when it works.
+    func reauthCallback(config: SSHConfig, handler: @escaping (String) async -> Bool) async -> String? {
+        guard let current = sshconfig else {
+            return "This storage has no saved server."
+        }
+        // the same server, user and root as before: the ids of the cached items are paths below that root
+        var config = config
+        config.hostname = current.hostname
+        config.port = current.port
+        config.username = current.username
+        config.rootPath = current.rootPath
+        
+        let trial = SftpConnection()
+        await trial.setConnectionInfo(config)
+        await trial.setOnHostKeyVerification { message in
+            return await handler(message)
+        }
+        do {
+            try await trial.connect()
+        }
+        catch {
+            print(error)
+            return error.localizedDescription
+        }
+        await trial.disconnect()
+        
+        sshconfig = config
+        cache_password = config.password
+        cache_privatekey = config.privateKeyString
+        cache_passphrase = config.passphrase
+        let name = storageName ?? ""
+        let _ = await setKeyChain(key: "\(name)_password", value: config.password)
+        let _ = await setKeyChain(key: "\(name)_privatekey", value: config.privateKeyString)
+        let _ = await setKeyChain(key: "\(name)_passphrase", value: config.passphrase)
+        // every connection connects anew, with the new config
+        for conn in connections {
+            await conn.disconnect()
+            await conn.setConnectionInfo(config)
+            await conn.clearAuthRejected()
+        }
+        return nil
     }
     
     func authCallback(config: SSHConfig, handler: @escaping (String) async -> Bool) async -> String? {

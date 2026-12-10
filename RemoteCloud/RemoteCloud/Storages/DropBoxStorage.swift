@@ -6,6 +6,7 @@
 //  Copyright © 2019 lithium03. All rights reserved.
 //
 
+import SwiftUI
 import Foundation
 import AuthenticationServices
 import os.log
@@ -75,15 +76,21 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
             let (data, _) = try await URLSession.shared.data(for: request)
             let object = try JSONSerialization.jsonObject(with: data, options: [])
             guard let json = object as? [String: Any] else {
+                lastAuthError = "Dropbox did not sign in."
                 return false
             }
-            guard let accessToken = json["access_token"] as? String else {
+            guard let accessToken = json["access_token"] as? String,
+                  let refreshToken = json["refresh_token"] as? String,
+                  let expires_in = json["expires_in"] as? Int else {
+                lastAuthError = "Dropbox did not sign in. \(json["error"] as? String ?? "")"
                 return false
             }
-            guard let refreshToken = json["refresh_token"] as? String else {
-                return false
+            // signing in again must be to the same account: nothing is saved before that is known
+            var account = json["account_id"] as? String
+            if account == nil {
+                account = await fetchAccountId(accessToken: accessToken)
             }
-            guard let expires_in = json["expires_in"] as? Int else {
+            guard await acceptAccount(account) else {
                 return false
             }
             let tokenLife = TimeInterval(expires_in)
@@ -92,9 +99,41 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
         }
         catch {
             print(error)
+            lastAuthError = "Could not reach Dropbox."
         }
         return false
     }
+    
+    override func fetchAccountId(accessToken: String) async -> String? {
+        var request = URLRequest(url: URL(string: "https://api.dropboxapi.com/2/users/get_current_account")!)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        // an RPC endpoint without arguments takes the JSON null as body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = "null".data(using: .utf8)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
+            return nil
+        }
+        return json["account_id"] as? String
+    }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        if reauthRefused { return true }
+        return await getRefreshToken() == ""
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        await reauthByAuth(callback: callback, webAuthenticationSession: webAuthenticationSession)
+    }
+    
     
     override func refreshToken() async -> Bool {
         os_log("%{public}@", log: log, type: .debug, "refreshToken(dropbox:\(storageName ?? ""))")
@@ -119,6 +158,11 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
                 return false
             }
             guard let accessToken = json["access_token"] as? String else {
+                // revoked, or the app was disconnected by the user: only a new sign-in helps
+                if json["error"] as? String == "invalid_grant" {
+                    os_log("%{public}@", log: log, type: .error, "refreshToken(dropbox:\(storageName ?? "")) invalid_grant")
+                    reauthRefused = true
+                }
                 return false
             }
             guard let expires_in = json["expires_in"] as? Int else {
@@ -126,6 +170,8 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
             }
             let tokenLife = TimeInterval(expires_in)
             await saveToken(accessToken: accessToken, refreshToken: currentRefreshToken, tokenLife: tokenLife)
+            reauthRefused = false
+            await rememberAccountIfMissing()
             return true
         }
         catch {

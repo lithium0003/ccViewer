@@ -11,6 +11,7 @@ import CommonCrypto
 
 import RemoteCloud
 import Combine
+internal import AuthenticationServices
 
 @Observable class UserEnvObject {
     var storage: String?
@@ -125,9 +126,14 @@ enum HomePath: Hashable {
 }
 
 struct MainUIView: View {
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @State var env = UserEnvObject()
     @State var storagasList: [String] = []
     @State var storageImage: [String: UIImage] = [:]
+    // storages whose saved sign-in was refused, and storages which can sign in again
+    @State var needsReauth: Set<String> = []
+    @State var canReauth: Set<String> = []
+    @State var reauthResult: ReauthResult?
 
     @State var downloading = false
     @State var uploading = false
@@ -150,6 +156,21 @@ struct MainUIView: View {
     func rowRemove(from source: IndexSet) {
         toBeDeleted = source
         showingDeleteAlert = true
+    }
+    
+    func refreshReauthState() async {
+        var needs: Set<String> = []
+        var can: Set<String> = []
+        for (name, s) in await CloudFactory.shared.storageList.get() {
+            if await s.canReauth {
+                can.insert(name)
+                if await s.needsReauth() {
+                    needs.insert(name)
+                }
+            }
+        }
+        needsReauth = needs
+        canReauth = can
     }
 
     var body: some View {
@@ -185,6 +206,23 @@ struct MainUIView: View {
                                     }
                                     Text(verbatim: name)
                                         .font(.headline)
+                                    if needsReauth.contains(name) {
+                                        Spacer()
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .foregroundStyle(.orange)
+                                    }
+                                }
+                            }
+                            .contextMenu {
+                                if canReauth.contains(name) {
+                                    Button {
+                                        Task {
+                                            reauthResult = await signInAgain(storage: name, env: env, webAuthenticationSession: webAuthenticationSession)
+                                            await refreshReauthState()
+                                        }
+                                    } label: {
+                                        Label("Sign in again", systemImage: "person.badge.key")
+                                    }
                                 }
                             }
                         }
@@ -286,6 +324,13 @@ struct MainUIView: View {
             } message: {
                 Text("Select the storage just to hide or logout.")
             }
+            .reauthAlert($reauthResult)
+            .onAppear {
+                // also when coming back from a storage, where a sign-in may have been refused meanwhile
+                Task {
+                    await refreshReauthState()
+                }
+            }
             .navigationTitle(HomePath.root.toString)
             .toolbarTitleDisplayMode(.inline)
             .navigationDestination(for: HomePath.self) { appended in
@@ -342,6 +387,7 @@ struct MainUIView: View {
                             let s = await CloudFactory.shared.storageList.get()
                             storagasList = await CloudFactory.shared.getShowList()
                             storageImage = Dictionary(s.map({ ($0.key, CloudFactory.shared.getIcon(service: $0.value.getStorageType())) }).filter({ ($0.1 != nil) }).map({ ($0.0, $0.1!) }), uniquingKeysWith: { $1 })
+                            await refreshReauthState()
                         }
                     }
                     .store(in: &cancellables)

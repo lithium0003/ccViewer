@@ -1322,6 +1322,36 @@
         }
       }
     },
+    "Sign in again" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインインし直す"
+          }
+        }
+      }
+    },
+    "Sign-in failed" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインインに失敗しました"
+          }
+        }
+      }
+    },
+    "Sign-in is required. The saved sign-in is no longer valid." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインインが必要です。保存されているサインイン情報は無効になっています。"
+          }
+        }
+      }
+    },
     "Size 0 → 9" : {
       "localizations" : {
         "ja" : {
@@ -1639,6 +1669,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "CryptCloudViewerへようこそ!"
+          }
+        }
+      }
+    },
+    "You signed in with a different account. Sign in with the account this storage was added with." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のアカウントでサインインしました。このストレージを追加したときのアカウントでサインインしてください。"
           }
         }
       }

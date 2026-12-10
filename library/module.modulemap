@@ -7,3 +7,11 @@ module libssh {
     link "z"
     link "ssh"
 }
+
+// Argon2id (Filen, auth v3) from the same libcrypto
+module openssl_kdf {
+    header "install/include/openssl/kdf.h"
+    header "install/include/openssl/params.h"
+    export *
+    link "crypto"
+}

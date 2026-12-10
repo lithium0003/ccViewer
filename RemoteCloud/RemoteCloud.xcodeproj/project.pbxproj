@@ -10,6 +10,7 @@
 		3C0654A122384BED003BD932 /* CryptCarotDAV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0654A022384BED003BD932 /* CryptCarotDAV.swift */; };
 		3C0654A322384CD0003BD932 /* ChildStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0654A222384CD0003BD932 /* ChildStorage.swift */; };
 		3C0654A52238D66D003BD932 /* NetworkStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0654A42238D66D003BD932 /* NetworkStorage.swift */; };
+		BE2D51A03129000100D51A04 /* LoopbackRedirectServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE2D51A03129000100D51A03 /* LoopbackRedirectServer.swift */; };
 		3C14C44F225C69410044E4A7 /* SubItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C14C44E225C69410044E4A7 /* SubItem.swift */; };
 		3C14C452225CE19E0044E4A7 /* CueSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C14C451225CE19E0044E4A7 /* CueSheet.swift */; };
 		3C14C454225DBB1A0044E4A7 /* LocalStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C14C453225DBB1A0044E4A7 /* LocalStorage.swift */; };
@@ -36,6 +37,7 @@
 		BE186E512E99FAF5002F6CC8 /* SambaStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE186E502E99FAF5002F6CC8 /* SambaStorage.swift */; };
 		BE186E592E9A4A82002F6CC8 /* SMBClient in Frameworks */ = {isa = PBXBuildFile; productRef = BE186E582E9A4A82002F6CC8 /* SMBClient */; };
 		BE189B3B3021C2F400CA48CD /* SftpStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE189B3A3021C2F400CA48CD /* SftpStorage.swift */; };
+		BE2D51A03129000100D51A02 /* DrimeStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE2D51A03129000100D51A01 /* DrimeStorage.swift */; };
 		BE18D40A30222D2900CA48CD /* archive_entry.h in Headers */ = {isa = PBXBuildFile; fileRef = BE0C16B92EC89E1400C78FEC /* archive_entry.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		BE2D3D022EAFB806006DF15C /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = BE2D3D012EAFB806006DF15C /* GoogleSignIn */; };
 		BE2D3D042EAFB806006DF15C /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = BE2D3D032EAFB806006DF15C /* GoogleSignInSwift */; };
@@ -52,6 +54,7 @@
 		3C0654A022384BED003BD932 /* CryptCarotDAV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CryptCarotDAV.swift; sourceTree = "<group>"; };
 		3C0654A222384CD0003BD932 /* ChildStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChildStorage.swift; sourceTree = "<group>"; };
 		3C0654A42238D66D003BD932 /* NetworkStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkStorage.swift; sourceTree = "<group>"; };
+		BE2D51A03129000100D51A03 /* LoopbackRedirectServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackRedirectServer.swift; sourceTree = "<group>"; };
 		3C14C44E225C69410044E4A7 /* SubItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubItem.swift; sourceTree = "<group>"; };
 		3C14C451225CE19E0044E4A7 /* CueSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueSheet.swift; sourceTree = "<group>"; };
 		3C14C453225DBB1A0044E4A7 /* LocalStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalStorage.swift; sourceTree = "<group>"; };
@@ -80,6 +83,7 @@
 		BE0C16C52EC8A0BC00C78FEC /* libarchive.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libarchive.tbd; path = usr/lib/libarchive.tbd; sourceTree = SDKROOT; };
 		BE186E502E99FAF5002F6CC8 /* SambaStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SambaStorage.swift; sourceTree = "<group>"; };
 		BE189B3A3021C2F400CA48CD /* SftpStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SftpStorage.swift; sourceTree = "<group>"; };
+		BE2D51A03129000100D51A01 /* DrimeStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrimeStorage.swift; sourceTree = "<group>"; };
 		BE2E4C4530095461005E17A2 /* CryptGocryptfs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CryptGocryptfs.swift; sourceTree = "<group>"; };
 		BE2E4D91300F4D0F005E17A2 /* S3Storage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = S3Storage.swift; sourceTree = "<group>"; };
 		BEEE31332EDB5A1F00760308 /* FilenStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilenStorage.swift; sourceTree = "<group>"; };
@@ -143,6 +147,7 @@
 				BEEF7BFD2ECA74B5000F6F3E /* playmark.xcdatamodeld */,
 				3CA2C9322234952800481DB5 /* Info.plist */,
 				3C0654A42238D66D003BD932 /* NetworkStorage.swift */,
+				BE2D51A03129000100D51A03 /* LoopbackRedirectServer.swift */,
 				3CA2C9312234952800481DB5 /* RemoteCloud.h */,
 				3CA2C95F22355A0300481DB5 /* RemoteItem.swift */,
 				BEEF7C002ECA7544000F6F3E /* PlayMark.swift */,
@@ -174,6 +179,7 @@
 				BE2E4D91300F4D0F005E17A2 /* S3Storage.swift */,
 				BE186E502E99FAF5002F6CC8 /* SambaStorage.swift */,
 				BE189B3A3021C2F400CA48CD /* SftpStorage.swift */,
+				BE2D51A03129000100D51A01 /* DrimeStorage.swift */,
 				3FAF14D22387131F0052AFAB /* WebDAVStorage.swift */,
 			);
 			path = Storages;
@@ -280,6 +286,7 @@
 				BE186E512E99FAF5002F6CC8 /* SambaStorage.swift in Sources */,
 				3CF14614223B29360025081A /* CryptRclone.swift in Sources */,
 				BE189B3B3021C2F400CA48CD /* SftpStorage.swift in Sources */,
+				BE2D51A03129000100D51A02 /* DrimeStorage.swift in Sources */,
 				3FA46CE223849615007ACC82 /* FileCache.swift in Sources */,
 				BEEF7C042ECA7670000F6F3E /* remote.xcdatamodeld in Sources */,
 				BEEE31342EDB5A1F00760308 /* FilenStorage.swift in Sources */,
@@ -293,6 +300,7 @@
 				BE2E4D92300F4D0F005E17A2 /* S3Storage.swift in Sources */,
 				3F3ABABD2273119D002A8D16 /* pCloudStorage.swift in Sources */,
 				3C0654A52238D66D003BD932 /* NetworkStorage.swift in Sources */,
+				BE2D51A03129000100D51A04 /* LoopbackRedirectServer.swift in Sources */,
 				BE012EFF3015E7F10017B7B6 /* ISOItem.swift in Sources */,
 				3CA2C96022355A0300481DB5 /* RemoteItem.swift in Sources */,
 				BE012EFD3014B2960017B7B6 /* DVDItem.swift in Sources */,

@@ -6,6 +6,7 @@
 //  Copyright © 2019 lithium03. All rights reserved.
 //
 
+import SwiftUI
 import Foundation
 import AuthenticationServices
 import os.log
@@ -54,13 +55,18 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
         return "api.pcloud.com"
     }
     
+    /// the API host of the sign-in in progress. It replaces the saved host only when the sign-in is taken
+    var pendingHostname: String?
+    
     override func signIn(_ successURL: URL) async throws -> Bool {
         let oauthToken = NSURLComponents(string: (successURL.absoluteString))?.queryItems?.filter({$0.name == "code"}).first
         let hostname = NSURLComponents(string: (successURL.absoluteString))?.queryItems?.filter({$0.name == "hostname"}).first
+        // the account may be in the other region (eapi): the code is exchanged at the host of the answer
         if let hostnameString = hostname?.value, hostnameString != "" {
-            // also replace the cached host: signing in again may be to an account in the other region (eapi)
-            cache_hostname = hostnameString
-            _ = await setKeyChain(key: "\(storageName!)_hostname", value: hostnameString)
+            pendingHostname = hostnameString
+        }
+        defer {
+            pendingHostname = nil
         }
         
         if let oauthTokenString = oauthToken?.value {
@@ -72,7 +78,15 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
     override func getToken(oauthToken: String) async -> Bool {
         os_log("%{public}@", log: log, type: .debug, "getToken(pCloud:\(storageName ?? ""))")
         
-        var request: URLRequest = URLRequest(url: URL(string: "https://\(await hostname())/oauth2_token")!)
+        let newHostname = pendingHostname
+        let tokenHost: String
+        if let newHostname {
+            tokenHost = newHostname
+        }
+        else {
+            tokenHost = await hostname()
+        }
+        var request: URLRequest = URLRequest(url: URL(string: "https://\(tokenHost)/oauth2_token")!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         
@@ -86,38 +100,84 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
             let (data, _) = try await URLSession.shared.data(for: request)
             let object = try JSONSerialization.jsonObject(with: data, options: [])
             guard let json = object as? [String: Any] else {
+                lastAuthError = "pCloud did not sign in."
                 return false
             }
-            print(json)
-            guard let accessToken = json["access_token"] as? String else {
+            guard let accessToken = json["access_token"] as? String,
+                  let userId = json["userid"] as? Int else {
+                lastAuthError = "pCloud did not sign in. \(json["error"] as? String ?? "")"
                 return false
             }
-            guard let userId = json["userid"] as? Int else {
+            // signing in again must be to the same user: nothing is saved before that is known
+            guard await acceptAccount(String(userId)) else {
                 return false
+            }
+            if let newHostname {
+                cache_hostname = newHostname
+                _ = await setKeyChain(key: "\(storageName!)_hostname", value: newHostname)
             }
             await saveToken(accessToken: accessToken, accountId: String(userId))
             return true
         }
         catch {
             print(error)
+            lastAuthError = "Could not reach pCloud."
         }
         return false
     }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        // failIfTokenInvalid drops the token when pCloud answers that it is not valid
+        await accessToken() == ""
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        await reauthByAuth(callback: callback, webAuthenticationSession: webAuthenticationSession)
+    }
+    
     
     override func checkToken() async -> Bool {
         return await accessToken() != ""
     }
     
-    /// pCloud answers an invalid or revoked token with HTTP 200 and result 1000 (log in required),
-    /// 2000 (log in failed) or 2094 (invalid access token): drop the token so auth() asks to log in again
+    /// pCloud answers an invalid or revoked token with HTTP 200 and an error result: 1000 (log in required),
+    /// 2000 (log in failed), 2094 (invalid access token), 2095 (revoked access token). Drop the token so the storage asks to sign in again.
+    /// The codes for a token are not all documented, so another 1xxx/2xxx error (which can also be about the
+    /// request: not found, already exists...) is settled by asking userinfo, which fails only for the sign-in.
     func failIfTokenInvalid(_ result: Int?) async throws {
-        guard let result, [1000, 2000, 2094].contains(result) else { return }
-        os_log("%{public}@", log: log, type: .info, "invalid token (pCloud:\(storageName ?? "")) result \(result)")
+        guard let result, result != 0 else { return }
+        os_log("%{public}@", log: log, type: .info, "error result \(result) (pCloud:\(storageName ?? ""))")
+        if ![1000, 2000, 2094, 2095].contains(result) {
+            guard (1000..<3000).contains(result), await signInRefused() else { return }
+        }
+        os_log("%{public}@", log: log, type: .error, "invalid token (pCloud:\(storageName ?? "")) result \(result)")
         await tokenCache.clear()
         if let name = storageName {
             _ = await delKeyChain(key: "\(name)_accessToken")
         }
         throw RetryError.Failed
+    }
+    
+    /// userinfo answers a 1xxx/2xxx error: the token is refused. (Not: 4xxx too many tries, 5xxx server, no answer.)
+    func signInRefused() async -> Bool {
+        var request: URLRequest = URLRequest(url: URL(string: "https://\(await hostname())/userinfo")!)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+              let result = json["result"] as? Int else {
+            return false
+        }
+        if result != 0 {
+            os_log("%{public}@", log: log, type: .info, "userinfo result \(result) (pCloud:\(storageName ?? ""))")
+        }
+        return (1000..<3000).contains(result)
     }
     
     func saveToken(accessToken: String, accountId: String) async -> Void {

@@ -13,6 +13,7 @@ import SwiftUI
 import AuthenticationServices
 import CommonCrypto
 import CryptoKit
+internal import openssl_kdf
 internal import UniformTypeIdentifiers
 
 struct FilenLoginView: View {
@@ -23,6 +24,7 @@ struct FilenLoginView: View {
 
     @State var textEmail = ""
     @State var textPass = ""
+    @State var showPassword = false
     @State var textCode = ""
     @State var useTwoFactorCode = false
     @State var errorMessage = ""
@@ -37,7 +39,22 @@ struct FilenLoginView: View {
                         .disableAutocorrection(true)
                 }
                 Section("Password") {
-                    SecureField("password", text: $textPass)
+                    HStack {
+                        if showPassword {
+                            TextField("password", text: $textPass)
+                                .textInputAutocapitalization(.never)
+                                .disableAutocorrection(true)
+                        } else {
+                            SecureField("password", text: $textPass)
+                        }
+                        Button {
+                            showPassword.toggle()
+                        } label: {
+                            Image(systemName: showPassword ? "eye.slash" : "eye")
+                                .tint(showPassword ? .accentColor : .gray)
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
                 Section("twoFactorCode") {
                     Toggle("Use twoFactor Login", isOn: $useTwoFactorCode)
@@ -154,6 +171,129 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         else {
             return []
         }
+    }
+    
+    // auth v3 (Argon2id): the metadata is encrypted with the DEK ("003") instead of a master key ("002"),
+    // and names are hashed with an HMAC key made from the RSA private key.
+    // For such an account masterKeys() ends with the DEK, so that it is the key to encrypt with (first).
+    var cache_authVersion = 0
+    var cache_hmacKey: String?
+    
+    func authVersion() async -> Int {
+        if cache_authVersion != 0 {
+            return cache_authVersion
+        }
+        if let name = storageName, let str = await getKeyChain(key: "\(name)_accessAuthVersion"), let v = Int(str) {
+            cache_authVersion = v
+        }
+        else {
+            // storages made before v3 was known
+            cache_authVersion = 2
+        }
+        return cache_authVersion
+    }
+    
+    func hmacKey() async -> String {
+        if let cache_hmacKey {
+            return cache_hmacKey
+        }
+        var key = ""
+        if let name = storageName, let str = await getKeyChain(key: "\(name)_accessHmacKey") {
+            key = str
+        }
+        cache_hmacKey = key
+        return key
+    }
+    
+    /// The hash of a name the server keeps to find doubles. nil: the key for it is missing (v3 without a private key).
+    func nameHash(_ name: String) async -> String? {
+        guard await authVersion() == 3 else {
+            return hashFn(name)
+        }
+        let key = str2Data(await hmacKey())
+        guard key.count == 32 else { return nil }
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(name.lowercased().utf8), using: SymmetricKey(data: key))
+        return data2hex(Data(mac))
+    }
+    
+    /// Argon2id with the parameters of Filen: 64 MiB, 3 passes, 4 lanes, 64 bytes
+    func argon2id(password: Data, salt: Data) -> Data? {
+        guard !salt.isEmpty, let kdf = EVP_KDF_fetch(nil, "ARGON2ID", nil) else { return nil }
+        defer { EVP_KDF_free(kdf) }
+        guard let ctx = EVP_KDF_CTX_new(kdf) else { return nil }
+        defer { EVP_KDF_CTX_free(ctx) }
+        
+        // the params keep pointers only: everything stays alive until the derive
+        let keys: [String] = ["pass", "salt", "iter", "lanes", "memcost", "threads"]
+        let names: [UnsafeMutablePointer<CChar>?] = keys.map { strdup($0) }
+        defer { names.forEach { free($0) } }
+        var pass = [UInt8](password)
+        if pass.isEmpty {
+            pass = [0]
+        }
+        var saltBytes = [UInt8](salt)
+        var iter: UInt32 = 3
+        var lanes: UInt32 = 4
+        var memcost: UInt32 = 65536
+        var threads: UInt32 = 1
+        var out = [UInt8](repeating: 0, count: 64)
+        let passLen = password.count
+        let saltLen = saltBytes.count
+        let ok = pass.withUnsafeMutableBytes { passPtr in
+            saltBytes.withUnsafeMutableBytes { saltPtr in
+                var params = [
+                    OSSL_PARAM_construct_octet_string(names[0], passPtr.baseAddress, passLen),
+                    OSSL_PARAM_construct_octet_string(names[1], saltPtr.baseAddress, saltLen),
+                    OSSL_PARAM_construct_uint32(names[2], &iter),
+                    OSSL_PARAM_construct_uint32(names[3], &lanes),
+                    OSSL_PARAM_construct_uint32(names[4], &memcost),
+                    OSSL_PARAM_construct_uint32(names[5], &threads),
+                    OSSL_PARAM_construct_end(),
+                ]
+                return EVP_KDF_derive(ctx, &out, out.count, &params) == 1
+            }
+        }
+        return ok ? Data(out) : nil
+    }
+    
+    /// The private exponent of an RSA key in PKCS#8 DER, without leading zero bytes
+    func rsaPrivateExponent(pkcs8: Data) -> Data? {
+        let bytes = [UInt8](pkcs8)
+        // one element at pos: its tag, and the range of its content
+        func element(_ pos: Int, _ end: Int) -> (tag: UInt8, content: Range<Int>)? {
+            guard pos + 2 <= end else { return nil }
+            let tag = bytes[pos]
+            var len = Int(bytes[pos + 1])
+            var p = pos + 2
+            if len & 0x80 != 0 {
+                let n = len & 0x7f
+                guard n >= 1, n <= 4, p + n <= end else { return nil }
+                len = 0
+                for i in 0..<n {
+                    len = len << 8 | Int(bytes[p + i])
+                }
+                p += n
+            }
+            guard p + len <= end else { return nil }
+            return (tag, p..<(p + len))
+        }
+        func children(_ range: Range<Int>) -> [(tag: UInt8, content: Range<Int>)] {
+            var result: [(tag: UInt8, content: Range<Int>)] = []
+            var pos = range.lowerBound
+            while pos < range.upperBound, let e = element(pos, range.upperBound) {
+                result.append(e)
+                pos = e.content.upperBound
+            }
+            return result
+        }
+        // PrivateKeyInfo { version, algorithm, OCTET STRING { RSAPrivateKey { version, n, e, d, ... } } }
+        guard let outer = element(0, bytes.count), outer.tag == 0x30 else { return nil }
+        guard let octets = children(outer.content).first(where: { $0.tag == 0x04 }) else { return nil }
+        guard let inner = element(octets.content.lowerBound, octets.content.upperBound), inner.tag == 0x30 else { return nil }
+        let fields = children(inner.content)
+        guard fields.count >= 4, fields[3].tag == 0x02 else { return nil }
+        let d = bytes[fields[3].content].drop(while: { $0 == 0 })
+        return d.isEmpty ? nil : Data(d)
     }
     
     override func checkToken() async -> Bool {
@@ -327,8 +467,16 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         return nil
     }
     
-    func encodeMetadata(key: String, metadata: String) async -> String? {
-        var version = 2
+    /// The version follows the kind of the key, as the other clients take the key by the prefix:
+    /// - the key of the account: auth v3 has the DEK, a v3 key ("003").
+    ///   A master key (auth v2) is a v2 key, whatever it looks like: always "002".
+    ///   (This one is the hex of 32 bytes, so it would pass as a v3 key, but filen-rs refuses "003" under a master key.)
+    /// - the key of a file is v3 when it is the hex of 32 bytes (files of version 3), else v2.
+    func encodeMetadata(key: String, metadata: String, fileKey: Bool = false) async -> String? {
+        var version = 3
+        if !fileKey, await authVersion() != 3 {
+            version = 2
+        }
         if key.count != 64 || !key.allSatisfy({ "0123456789ABCDEFabcdef".contains($0) }) {
             version = 2
         }
@@ -353,34 +501,162 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
     }
     
     func authCallcack(_ email: String, _ pass: String, _ code: String) async -> String? {
+        await signIn(email, pass, code, sameAccount: false)
+    }
+    
+    func reauthCallback(_ email: String, _ pass: String, _ code: String) async -> String? {
+        await signIn(email, pass, code, sameAccount: true)
+    }
+    
+    /// Logs in and saves the API key and the master keys. Nothing is saved before all of it is known.
+    /// A changed password makes a new API key (the old one is refused from then on) and adds a master key,
+    /// so both are replaced. With sameAccount the login must be to the account this storage has:
+    /// the base folder of an account does not change, and the cached items hold ids below it.
+    func signIn(_ email: String, _ pass: String, _ code: String, sameAccount: Bool) async -> String? {
         let (data, message) = await getAuthInfo(email: email)
-        guard let authVersion = data["authVersion"] as? Int, authVersion == 2 else {
-            return message + " authVersion is not 2"
+        guard let authVersion = data["authVersion"] as? Int, authVersion == 2 || authVersion == 3 else {
+            return message + " authVersion is not 2 or 3"
         }
         guard let salt = data["salt"] as? String else {
             return message + " salt error"
         }
-        let saltData = salt.data(using: .utf8)!
-        let derivedKey = pbkdf2(password: pass, salt: saltData, iterations: 200000)
-        let derivedMasterKeys = data2hex(derivedKey[0..<derivedKey.count/2])
-        let derivedPassword = derivedKey[derivedKey.count/2..<derivedKey.count]
-        let hashedPassword = sha512(data2hex(derivedPassword))
-        let (data2, message2) = await login(email: email, password: data2hex(hashedPassword), twoFactorCode: code, authVersion: authVersion)
+        os_log("%{public}@", log: log, type: .info, "sign in: auth v\(authVersion) (Filen:\(storageName ?? ""))")
+        // the key for what the login answers (v2: the master key of the password, v3: the KEK), and the password to send
+        let derivedMasterKeys: String
+        let loginPassword: String
+        if authVersion == 2 {
+            let saltData = salt.data(using: .utf8)!
+            let derivedKey = pbkdf2(password: pass, salt: saltData, iterations: 200000)
+            derivedMasterKeys = data2hex(derivedKey[0..<derivedKey.count/2])
+            let derivedPassword = derivedKey[derivedKey.count/2..<derivedKey.count]
+            loginPassword = data2hex(sha512(data2hex(derivedPassword)))
+        }
+        else {
+            // the salt is the hex of 256 bytes
+            let saltData = str2Data(salt)
+            guard saltData.count * 2 == salt.count, let derivedKey = argon2id(password: Data(pass.utf8), salt: saltData), derivedKey.count == 64 else {
+                return "password derivation error"
+            }
+            let hex = data2hex(derivedKey)
+            derivedMasterKeys = String(hex.prefix(64))
+            loginPassword = String(hex.suffix(64))
+        }
+        let (data2, message2) = await login(email: email, password: loginPassword, twoFactorCode: code, authVersion: authVersion)
         guard let apiKey = data2["apiKey"] as? String else {
             return message2 + " apiKey error"
         }
-        guard let masterKeys = data2["masterKeys"] as? String else {
-            return message2 + " masterKeys error"
+        let plainMasterKeys: String
+        var newHmacKey = ""
+        if authVersion == 2 {
+            guard let masterKeys = data2["masterKeys"] as? String else {
+                return message2 + " masterKeys error"
+            }
+            guard let plain = await decodeMetadata(key: derivedMasterKeys, metadata: masterKeys) else {
+                return message2 + " masterKeys decode error"
+            }
+            plainMasterKeys = plain
         }
-        guard let plainMasterKeys = await decodeMetadata(key: derivedMasterKeys, metadata: masterKeys) else {
-            return message2 + " masterKeys decode error"
+        else {
+            guard let dekEncrypted = data2["dek"] as? String else {
+                return "This account has no DEK yet. Log in once with an official Filen app."
+            }
+            guard let dek = await decodeMetadata(key: derivedMasterKeys, metadata: dekEncrypted), dek.count == 64 else {
+                return message2 + " dek decode error"
+            }
+            // an account moved from v2 still has items under its master keys: keep them for reading, before the DEK
+            var keys: [String] = []
+            if let masterKeys = data2["masterKeys"] as? String {
+                for key in [dek, derivedMasterKeys] {
+                    if let plain = await decodeMetadata(key: key, metadata: masterKeys) {
+                        keys = plain.components(separatedBy: "|").filter { $0 != "" && $0 != dek }
+                        break
+                    }
+                }
+            }
+            keys.append(dek)
+            plainMasterKeys = keys.joined(separator: "|")
+            // names are hashed with a key made from the private exponent of the account's RSA key
+            if let privateKey = data2["privateKey"] as? String {
+                for key in keys.reversed() {
+                    if let plain = await decodeMetadata(key: key, metadata: privateKey),
+                       let der = Data(base64Encoded: plain),
+                       let d = rsaPrivateExponent(pkcs8: der) {
+                        let hmac = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: d), info: Data("hmac-sha256-key".utf8), outputByteCount: 32)
+                        newHmacKey = data2hex(hmac.withUnsafeBytes { Data($0) })
+                        break
+                    }
+                }
+            }
+            if newHmacKey == "" {
+                // reading works without it; making, renaming and uploading need it
+                os_log("%{public}@", log: log, type: .error, "no hmac key (Filen:\(storageName ?? ""))")
+            }
+        }
+        let newBaseFolder = await getBaseFolder(apiKey: apiKey)
+        guard newBaseFolder != "" else {
+            return "Could not get the base folder."
+        }
+        if sameAccount {
+            let expected = await baseFolder()
+            if expected != "", expected != newBaseFolder {
+                os_log("%{public}@", log: log, type: .error, "sign in again(Filen:\(storageName ?? "")) another account")
+                return "You signed in with a different account. Sign in with the account this storage was added with."
+            }
         }
         let _ = await setKeyChain(key: "\(storageName ?? "")_accessApiKey", value: apiKey)
         let _ = await setKeyChain(key: "\(storageName ?? "")_accessDerivedMasterKeys", value: derivedMasterKeys)
         let _ = await setKeyChain(key: "\(storageName ?? "")_accessMasterKeys", value: plainMasterKeys)
-        let _ = await setKeyChain(key: "\(storageName ?? "")_accessBaseFolder", value: await getBaseFolder())
+        let _ = await setKeyChain(key: "\(storageName ?? "")_accessBaseFolder", value: newBaseFolder)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_accessAuthVersion", value: "\(authVersion)")
+        let _ = await setKeyChain(key: "\(storageName ?? "")_accessHmacKey", value: newHmacKey)
+        cache_authVersion = authVersion
+        cache_hmacKey = newHmacKey
+        os_log("%{public}@", log: log, type: .info, "signed in: auth v\(authVersion), \(plainMasterKeys.components(separatedBy: "|").count) key(s), hmac key \(newHmacKey == "" ? "no" : "yes") (Filen:\(storageName ?? ""))")
+        cache_apiKey = apiKey
+        cache_masterKeys = plainMasterKeys
+        cache_baseFolder = newBaseFolder
         await tokenCache.setToken(access: apiKey, refresh: "")
+        reauthRefused = false
         return nil
+    }
+    
+    /// Filen answers a request with an API key it does not know (after the password was changed, or the
+    /// account was logged out everywhere) with status false and a code about the api key.
+    func failIfKeyRefused(_ json: [String: Any]) throws {
+        guard let status = json["status"] as? Bool, !status else { return }
+        let code = json["code"] as? String ?? ""
+        os_log("%{public}@", log: log, type: .info, "error \(code) \(json["message"] as? String ?? "") (Filen:\(storageName ?? ""))")
+        if code.contains("api_key") {
+            reauthRefused = true
+            throw RetryError.Failed
+        }
+    }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        reauthRefused
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        let ret = await withCheckedContinuation { authContinuation in
+            Task {
+                let presentRet = await withCheckedContinuation { continuation in
+                    callback(FilenLoginView(authContinuation: authContinuation, callback: reauthCallback, onDismiss: {
+                        authContinuation.resume(returning: false)
+                    }), continuation)
+                }
+                guard presentRet else {
+                    authContinuation.resume(returning: false)
+                    return
+                }
+            }
+        }
+        return ret ? .success : .cancelled
     }
     
     func login(email: String, password: String, twoFactorCode: String, authVersion: Int) async -> ([String: Any], String) {
@@ -468,15 +744,17 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
             let _ = await delKeyChain(key: "\(name)_accessDerivedMasterKeys")
             let _ = await delKeyChain(key: "\(name)_accessMasterKeys")
             let _ = await delKeyChain(key: "\(name)_accessBaseFolder")
+            let _ = await delKeyChain(key: "\(name)_accessAuthVersion")
+            let _ = await delKeyChain(key: "\(name)_accessHmacKey")
         }
         await super.logout()
     }
     
-    func getBaseFolder() async -> String {
+    func getBaseFolder(apiKey: String) async -> String {
         var request: URLRequest = URLRequest(url: URL(string: "https://gateway.filen.io/v3/user/baseFolder")!)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(await apiKey())", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         
         guard let (data, _) = try? await URLSession.shared.data(for: request) else {
             return ""
@@ -602,7 +880,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
     func listFolder(fileId: String) async -> [[String:Any]]? {
         do {
             return try await callWithRetry(action: { [self] in
-                os_log("%{public}@", log: log, type: .debug, "listFolder(Filen:\(storageName ?? ""))")
+                os_log("%{public}@", log: log, type: .debug, "listFolder(Filen:\(storageName ?? "")) auth v\(await authVersion())")
                 
                 var request: URLRequest = URLRequest(url: URL(string: "https://gateway.filen.io/v3/dir/content")!)
                 request.httpMethod = "POST"
@@ -624,6 +902,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
                 guard let json = object as? [String: Any] else {
                     return nil
                 }
+                try failIfKeyRefused(json)
                 guard let dataField = json["data"] as? [String: Any] else {
                     return nil
                 }
@@ -738,6 +1017,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
                 guard let json = object as? [String: Any] else {
                     return nil
                 }
+                try failIfKeyRefused(json)
                 guard var dataField = json["data"] as? [String: Any] else {
                     return nil
                 }
@@ -818,7 +1098,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
             guard let key = await masterKeys().first else { return nil }
             guard let json = try? JSONSerialization.data(withJSONObject: ["name": newname]) else { return nil }
             guard let metadataEncrypted = await encodeMetadata(key: key, metadata: String(data: json, encoding: .utf8)!) else { return nil }
-            let nameHashed = hashFn(newname)
+            guard let nameHashed = await nameHash(newname) else { return nil }
             let uuid = UUID().uuidString.lowercased()
             return try await callWithRetry(action: { [self] in
                 os_log("%{public}@", log: log, type: .debug, "makeFolder(Filen:\(storageName ?? "")) \(newname)")
@@ -1011,7 +1291,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         guard let oldInfo = await getFileInfo(fileId: fileId) else { return nil }
         guard let key = await masterKeys().first else { return nil }
         
-        let nameHashed = hashFn(newname)
+        guard let nameHashed = await nameHash(newname) else { return nil }
         let json1: [String: Any] = [
             "name": newname,
             "size": oldInfo["size"] as! Int,
@@ -1028,7 +1308,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         guard let json1data = try? JSONSerialization.data(withJSONObject: json1) else { return nil }
         guard let metadataEncrypted = await encodeMetadata(key: key, metadata: String(data: json1data, encoding: .utf8)!) else { return nil }
         guard let json2data = try? JSONSerialization.data(withJSONObject: ["name": newname]) else { return nil }
-        guard let nameEncrypted = await encodeMetadata(key: oldInfo["key"] as! String, metadata: String(data: json2data, encoding: .utf8)!) else { return nil }
+        guard let nameEncrypted = await encodeMetadata(key: oldInfo["key"] as! String, metadata: String(data: json2data, encoding: .utf8)!, fileKey: true) else { return nil }
         
         do {
             return try await callWithRetry(action: { [self] in
@@ -1077,7 +1357,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
     func renameDir(fileId: String, newname: String, objectID: NSManagedObjectID?) async -> String? {
         guard let key = await masterKeys().first else { return nil }
         
-        let nameHashed = hashFn(newname)
+        guard let nameHashed = await nameHash(newname) else { return nil }
         guard let jsondata = try? JSONSerialization.data(withJSONObject: ["name": newname]) else { return nil }
         guard let metadataEncrypted = await encodeMetadata(key: key, metadata: String(data: jsondata, encoding: .utf8)!) else { return nil }
         
@@ -1334,7 +1614,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         let encryptionKey = generateRandomHexString(32)
         let rm = generateRandomString(32)
         let uploadKey = generateRandomString(32)
-        let baseId = await getBaseFolder()
+        let baseId = await getBaseFolder(apiKey: await apiKey())
         let targetParentId = parentId == "" ? baseId : parentId
         
         guard let (url, pos, hash) = processFile(target: target, key: encryptionKey) else { return nil }
@@ -1394,9 +1674,9 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         }
         guard chunks == doneCount else { return nil }
         
-        guard let nameEncrypted = await encodeMetadata(key: encryptionKey, metadata: uploadname) else { return nil }
-        guard let mimeEncrypted = await encodeMetadata(key: encryptionKey, metadata: mimeType) else { return nil }
-        guard let sizeEncrypted = await encodeMetadata(key: encryptionKey, metadata: "\(fileSize)") else { return nil }
+        guard let nameEncrypted = await encodeMetadata(key: encryptionKey, metadata: uploadname, fileKey: true) else { return nil }
+        guard let mimeEncrypted = await encodeMetadata(key: encryptionKey, metadata: mimeType, fileKey: true) else { return nil }
+        guard let sizeEncrypted = await encodeMetadata(key: encryptionKey, metadata: "\(fileSize)", fileKey: true) else { return nil }
         let metadataJson: [String: Any] = [
             "name": uploadname,
             "size": fileSize,
@@ -1408,7 +1688,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         ]
         guard let metadataData = try? JSONSerialization.data(withJSONObject: metadataJson) else { return nil }
         guard let metadata = await encodeMetadata(key: key, metadata: String(data: metadataData, encoding: .utf8)!) else { return nil }
-        let hashFilename = hashFn(uploadname)
+        guard let hashFilename = await nameHash(uploadname) else { return nil }
         
         // an empty file has no chunk and is registered with upload/empty instead of upload/done
         let endpoint = chunks > 0 ? "done" : "empty"

@@ -33,6 +33,31 @@ public class ChildStorage: RemoteStorageBase {
         await s.cancel()
     }
     
+    // A storage made on another one has no sign-in of its own: when the base storage needs a new sign-in,
+    // so does this one, and signing in again means signing in to the base storage
+    public override var canReauth: Bool {
+        get async {
+            guard let s = await CloudFactory.shared.storageList.get(baseRootStorage) else {
+                return false
+            }
+            return await s.canReauth
+        }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        guard let s = await CloudFactory.shared.storageList.get(baseRootStorage) else {
+            return false
+        }
+        return await s.needsReauth()
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        guard let s = await CloudFactory.shared.storageList.get(baseRootStorage), await s.canReauth else {
+            return await super.reauth(callback: callback, webAuthenticationSession: webAuthenticationSession)
+        }
+        return await s.reauth(callback: callback, webAuthenticationSession: webAuthenticationSession)
+    }
+    
     private func traceRoot() async -> String {
         guard var b = await CloudFactory.shared.data.getData(storage: baseRootStorage, fileId: baseRootFileId) else {
             return ""

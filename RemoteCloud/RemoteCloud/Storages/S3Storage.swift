@@ -27,9 +27,19 @@ struct S3LoginView: View {
     @State private var textEndpoint = ""
     @State private var textAccessKey = ""
     @State private var textSecretKey = ""
+    @State private var showPassword = false
     @State private var textRegion = ""
     @State private var textBucket = ""
     @State private var usePathStyle = false // path style (e.g. MinIO)
+    /// signing in again: the server and the bucket stay as they are, the keys are entered again
+    struct Preset {
+        let endpoint: String
+        let region: String
+        let bucket: String
+        let pathStyle: Bool
+        let accessKey: String
+    }
+    var preset: Preset? = nil
 
     var body: some View {
         ZStack {
@@ -39,12 +49,15 @@ struct S3LoginView: View {
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                         .keyboardType(.URL)
+                        .disabled(preset != nil)
                     
                     TextField("Region (e.g. us-east-1, auto)", text: $textRegion)
+                        .disabled(preset != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                     
                     TextField("Bucket Name", text: $textBucket)
+                        .disabled(preset != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }
@@ -54,11 +67,27 @@ struct S3LoginView: View {
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                     
-                    SecureField("Secret Access Key", text: $textSecretKey)
+                    HStack {
+                        if showPassword {
+                            TextField("Secret Access Key", text: $textSecretKey)
+                                .textInputAutocapitalization(.never)
+                                .disableAutocorrection(true)
+                        } else {
+                            SecureField("Secret Access Key", text: $textSecretKey)
+                        }
+                        Button {
+                            showPassword.toggle()
+                        } label: {
+                            Image(systemName: showPassword ? "eye.slash" : "eye")
+                                .tint(showPassword ? .accentColor : .gray)
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
                 
                 Section(header: Text("Advanced Options")) {
                     Toggle("Use Path-Style Access", isOn: $usePathStyle)
+                        .disabled(preset != nil)
                     Text("Enable this for MinIO or local S3 compatible servers.")
                         .foregroundColor(.secondary)
                 }
@@ -107,6 +136,15 @@ struct S3LoginView: View {
                     .background(Color(uiColor: .systemBackground).opacity(0.9))
                     .cornerRadius(10)
                     .shadow(radius: 10)
+            }
+        }
+        .onAppear {
+            if let preset, textEndpoint.isEmpty {
+                textEndpoint = preset.endpoint
+                textRegion = preset.region
+                textBucket = preset.bucket
+                usePathStyle = preset.pathStyle
+                textAccessKey = preset.accessKey
             }
         }
         .onDisappear {
@@ -218,6 +256,69 @@ public class S3Storage: NetworkStorage, URLSessionDataDelegate {
             }
         }
         return authRet
+    }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        reauthRefused
+    }
+    
+    /// The server answered that the keys themselves are not valid (not: no access to one object).
+    /// - 401: nobody is signed in with these keys (Cloudflare R2 answers a revoked key with 401 Unauthorized)
+    /// - 403 with a code about the key or the signature (AWS). A plain AccessDenied can be about one object.
+    func noteKeyError(status: Int, body: String) {
+        if status == 401 {
+            os_log("%{public}@", log: log, type: .error, "keys refused: 401 (S3:\(storageName ?? ""))")
+            reauthRefused = true
+            return
+        }
+        guard status == 403 else { return }
+        for code in ["InvalidAccessKeyId", "SignatureDoesNotMatch", "ExpiredToken", "InvalidToken", "InvalidClientTokenId"] where body.contains(code) {
+            os_log("%{public}@", log: log, type: .error, "keys refused: \(code) (S3:\(storageName ?? ""))")
+            reauthRefused = true
+            return
+        }
+    }
+    
+    /// The new keys are tried with a listing, and saved only when the server takes them.
+    func reauthCallback(_ endpoint: String, _ accessKey: String, _ secretKey: String, _ region: String, _ bucket: String, _ pathStyle: Bool) async -> String? {
+        let oldAccessKey = await getAccessKey()
+        let oldSecretKey = await getSecretKey()
+        cache_accessKey = accessKey
+        cache_secretKey = secretKey
+        guard await listFolder(path: "") != nil else {
+            cache_accessKey = oldAccessKey
+            cache_secretKey = oldSecretKey
+            return "Connection failed. Please check your credentials."
+        }
+        let name = storageName ?? ""
+        let _ = await setKeyChain(key: "\(name)_accessKey", value: accessKey)
+        let _ = await setKeyChain(key: "\(name)_secretKey", value: secretKey)
+        reauthRefused = false
+        return nil
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        let preset = await S3LoginView.Preset(endpoint: getEndpoint(), region: getRegion(), bucket: getBucket(), pathStyle: getPathStyle(), accessKey: getAccessKey())
+        let ret = await withCheckedContinuation { authContinuation in
+            Task {
+                let presentRet = await withCheckedContinuation { continuation in
+                    callback(S3LoginView(authContinuation: authContinuation, callback: reauthCallback, onDismiss: {
+                        authContinuation.resume(returning: false)
+                    }, preset: preset), continuation)
+                }
+                guard presentRet else {
+                    authContinuation.resume(returning: false)
+                    return
+                }
+            }
+        }
+        return ret ? .success : .cancelled
     }
     
     func authCallback(_ endpoint: String, _ accessKey: String, _ secretKey: String, _ region: String, _ bucket: String, _ pathStyle: Bool) async -> String? {
@@ -1144,9 +1245,12 @@ extension S3Storage {
         
         if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
             let errorMsg = String(data: data, encoding: .utf8) ?? "Unknown S3 Error"
+            noteKeyError(status: httpResponse.statusCode, body: errorMsg)
             os_log("%{public}@", log: log, type: .error, "S3 Error \(httpResponse.statusCode): \(errorMsg)")
             throw NSError(domain: "S3Storage", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: errorMsg])
         }
+        // the server takes the saved keys (again)
+        reauthRefused = false
         
         return data
     }
@@ -1255,9 +1359,11 @@ extension S3Storage {
         
         if !(200...299).contains(httpResponse.statusCode) {
             let errorMsg = String(data: data, encoding: .utf8) ?? "Unknown Error"
+            noteKeyError(status: httpResponse.statusCode, body: errorMsg)
             throw NSError(domain: "S3", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: errorMsg])
         }
         
+        reauthRefused = false
         return (data, httpResponse)
     }
     

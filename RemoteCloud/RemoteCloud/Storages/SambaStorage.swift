@@ -24,22 +24,43 @@ struct SambaLoginView: View {
     @State var textHost = ""
     @State var textUser = ""
     @State var textPass = ""
+    @State var showPassword = false
+    /// signing in again: the server and the user stay as they are
+    var presetHost: String? = nil
+    var presetUser = ""
 
     var body: some View {
         ZStack {
             Form {
                 Section("Host") {
                     TextField("localhost", text: $textHost)
+                        .disabled(presetHost != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }
                 Section("Username") {
                     TextField("(Optional)", text: $textUser)
+                        .disabled(presetHost != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }
                 Section("Password") {
-                    SecureField("(Optional)", text: $textPass)
+                    HStack {
+                        if showPassword {
+                            TextField("(Optional)", text: $textPass)
+                                .textInputAutocapitalization(.never)
+                                .disableAutocorrection(true)
+                        } else {
+                            SecureField("(Optional)", text: $textPass)
+                        }
+                        Button {
+                            showPassword.toggle()
+                        } label: {
+                            Image(systemName: showPassword ? "eye.slash" : "eye")
+                                .tint(showPassword ? .accentColor : .gray)
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
                 Button("Connect") {
                     if textHost.isEmpty {
@@ -68,6 +89,12 @@ struct SambaLoginView: View {
                     }
                     .scaleEffect(3)
                     .cornerRadius(10)
+            }
+        }
+        .onAppear {
+            if let presetHost, textHost.isEmpty {
+                textHost = presetHost
+                textUser = presetUser
             }
         }
         .onDisappear {
@@ -582,6 +609,101 @@ public class SambaStorage: NetworkStorage {
         return authRet
     }
     
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        reauthRefused
+    }
+    
+    /// the server refused the user or the password (not: could not be reached, or no access to one folder)
+    static func isLogonError(_ error: Error) -> Bool {
+        guard let e = error as? ErrorResponse else { return false }
+        // logon failure, account restriction, invalid logon hours, invalid workstation, password expired,
+        // account disabled, account expired, password must change, account locked out
+        return [0xC000006D, 0xC000006E, 0xC000006F, 0xC0000070, 0xC0000071, 0xC0000072, 0xC0000193, 0xC0000224, 0xC0000234].contains(UInt32(e.header.status))
+    }
+    
+    func noteLogonError(_ error: Error) {
+        if SambaStorage.isLogonError(error) {
+            os_log("%{public}@", log: log, type: .error, "logon refused (Samba:\(storageName ?? ""))")
+            reauthRefused = true
+        }
+    }
+    
+    /// The new password is tried on sessions of its own, and saved only when the server takes it.
+    func reauthCallback(_ host: String, _ user: String, _ pass: String) async -> Bool {
+        let host = await accessHost()
+        let user = await accessUsername()
+        // A server can let a sign-in it does not know in as a guest (e.g. an empty password while the account
+        // is disabled): that is not this user, and must not replace the saved password
+        if user != "" {
+            let probe = Session(host: host)
+            defer { probe.disconnect() }
+            do {
+                try await probe.connect()
+                try await probe.negotiate()
+                let answer = try await probe.sessionSetup(username: user, password: pass)
+                if answer.sessionFlags.contains(.guest) || answer.sessionFlags.contains(.nullSession) {
+                    os_log("%{public}@", log: log, type: .error, "signed in as a guest only (Samba:\(storageName ?? ""))")
+                    lastAuthError = "The server refused the user or the password."
+                    return false
+                }
+            }
+            catch {
+                print(error)
+                lastAuthError = SambaStorage.isLogonError(error) ? "The server refused the user or the password." : "Could not connect to the server."
+                return false
+            }
+        }
+        let trial = SessionManager(host: host, username: user, password: pass)
+        do {
+            try await trial.connect()
+        }
+        catch {
+            print(error)
+            await trial.disconnect()
+            lastAuthError = SambaStorage.isLogonError(error) ? "The server refused the user or the password." : "Could not connect to the server."
+            return false
+        }
+        let _ = await setKeyChain(key: "\(storageName ?? "")_accessPassword", value: pass)
+        cache_accessPassword = pass
+        let old = sessionManager
+        sessionManager = trial
+        await old?.disconnect()
+        reauthRefused = false
+        return true
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        lastAuthError = nil
+        let host = await accessHost()
+        let user = await accessUsername()
+        let ret = await withCheckedContinuation { authContinuation in
+            Task {
+                let presentRet = await withCheckedContinuation { continuation in
+                    callback(SambaLoginView(authContinuation: authContinuation, callback: reauthCallback, onDismiss: {
+                        authContinuation.resume(returning: false)
+                    }, presetHost: host, presetUser: user), continuation)
+                }
+                guard presentRet else {
+                    authContinuation.resume(returning: false)
+                    return
+                }
+            }
+        }
+        if ret {
+            return .success
+        }
+        if let lastAuthError {
+            return .failed(lastAuthError)
+        }
+        return .cancelled
+    }
+    
     public override func logout() async {
         Task {
             await disconnect()
@@ -620,6 +742,8 @@ public class SambaStorage: NetworkStorage {
                 if fileId == "" {
                     do {
                         let shares = try await sessionManager.enumShareAll()
+                        // the server takes the saved sign-in (again): e.g. the account was enabled again
+                        self.reauthRefused = false
                         let shareNames = shares.filter({ $0.name != "IPC$" }).map({ $0.name })
                         
                         await viewContext.perform {
@@ -657,6 +781,7 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
+                        self.noteLogonError(error)
                         // a dropped session is retried on another one; an answer about the request itself would only repeat
                         throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
@@ -665,6 +790,7 @@ public class SambaStorage: NetworkStorage {
                     let dirPath = fileId.components(separatedBy: "/").dropFirst().joined(separator: "/")
                     do {
                         let files = try await sessionManager.queryDirectory(share: share, path: dirPath)
+                        self.reauthRefused = false
                         
                         let validFiles = files
                             .filter { $0.fileName != "." && $0.fileName != ".." && !$0.fileName.hasPrefix("._") }
@@ -722,6 +848,7 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
+                        self.noteLogonError(error)
                         // a dropped session is retried on another one; an answer about the request itself would only repeat
                         throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
@@ -755,6 +882,7 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
+                        self.noteLogonError(error)
                         // a dropped session is retried on another one; an answer about the request itself would only repeat
                         throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
@@ -813,6 +941,7 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
+                        self.noteLogonError(error)
                         // a dropped session is retried on another one; an answer about the request itself would only repeat
                         throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
@@ -861,6 +990,7 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
+                        self.noteLogonError(error)
                         // a dropped session is retried on another one; an answer about the request itself would only repeat
                         throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
@@ -909,6 +1039,7 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
+                        self.noteLogonError(error)
                         // a dropped session is retried on another one; an answer about the request itself would only repeat
                         throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
@@ -958,6 +1089,7 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
+                        self.noteLogonError(error)
                         // a dropped session is retried on another one; an answer about the request itself would only repeat
                         throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
@@ -982,6 +1114,7 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
+                        self.noteLogonError(error)
                         // a dropped session is retried on another one; an answer about the request itself would only repeat
                         throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
@@ -1048,6 +1181,7 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
+                        self.noteLogonError(error)
                         // a dropped session is retried on another one; an answer about the request itself would only repeat
                         throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }

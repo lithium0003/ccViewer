@@ -210,11 +210,14 @@ public class NetworkStorage: RemoteStorageBase {
     }
 
     public override func auth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void,  webAuthenticationSession: WebAuthenticationSession, selectItem: @escaping () async -> (String, String)?) async -> Bool {
-        if await checkToken() {
-            return true
-        }
-        if await isAuthorized() {
-            return true
+        // after a refusal the access token may still work for a while: that is not a sign-in to keep
+        if !forceSignIn {
+            if await checkToken() {
+                return true
+            }
+            if await isAuthorized() {
+                return true
+            }
         }
         let authRet = await withCheckedContinuation { authContinuation in
             Task {
@@ -237,9 +240,101 @@ public class NetworkStorage: RemoteStorageBase {
             }
             let _ = await delKeyChain(key: "\(name)_accessToken")
             let _ = await delKeyChain(key: "\(name)_refreshToken")
+            let _ = await delKeyChain(key: "\(name)_accountId")
             await tokenCache.clear()
         }
+        cache_accountId = ""
+        reauthRefused = false
         await super.logout()
+    }
+    
+    // MARK: - sign in again (storages with a web sign-in)
+    
+    /// The service refused the saved sign-in (not: could not be reached). Kept in memory only:
+    /// after a restart the first call finds it out again.
+    var reauthRefused = false
+    /// auth() shows the sign-in without trying the saved one first
+    var forceSignIn = false
+    /// Why the last sign-in did not work. nil when the user just closed it.
+    var lastAuthError: String?
+    /// The last sign-in was to another account than the one of this storage.
+    var signedInDifferentAccount = false
+    
+    /// The id of the account this storage was signed in with. Signing in again must be to the same account:
+    /// the cached items, and the storages made on this one, hold ids of that account's drive.
+    var cache_accountId = ""
+    func savedAccountId() async -> String {
+        if cache_accountId != "" {
+            return cache_accountId
+        }
+        if let name = storageName, let id = await getKeyChain(key: "\(name)_accountId") {
+            cache_accountId = id
+        }
+        return cache_accountId
+    }
+    
+    func saveAccountId(_ id: String) async {
+        guard let name = storageName, id != "" else { return }
+        cache_accountId = id
+        _ = await setKeyChain(key: "\(name)_accountId", value: id)
+    }
+    
+    /// Asks the service for the id of the account of a token. nil when it could not be asked.
+    func fetchAccountId(accessToken: String) async -> String? {
+        return nil
+    }
+    
+    /// To be called with the account of a new sign-in, before any of it is saved.
+    /// false: the sign-in must be dropped (another account, or the account could not be confirmed).
+    /// A storage without a saved account takes this one.
+    func acceptAccount(_ id: String?) async -> Bool {
+        let expected = await savedAccountId()
+        if expected == "" {
+            if let id {
+                await saveAccountId(id)
+            }
+            return true
+        }
+        guard let id, id != "" else {
+            lastAuthError = "Could not confirm the account."
+            return false
+        }
+        guard id == expected else {
+            os_log("%{public}@", log: log, type: .error, "sign in again(\(service ?? ""):\(storageName ?? "")) another account")
+            signedInDifferentAccount = true
+            return false
+        }
+        return true
+    }
+    
+    /// A storage signed in before the account id was kept: remember it while the tokens work.
+    func rememberAccountIfMissing() async {
+        guard await savedAccountId() == "" else { return }
+        let token = await accessToken()
+        guard token != "", let id = await fetchAccountId(accessToken: token) else { return }
+        await saveAccountId(id)
+    }
+    
+    /// reauth() for the storages which sign in with auth(): auth returns at once while the saved sign-in works,
+    /// and getToken checks the account with acceptAccount before it saves the tokens.
+    func reauthByAuth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        lastAuthError = nil
+        signedInDifferentAccount = false
+        forceSignIn = reauthRefused
+        defer {
+            forceSignIn = false
+        }
+        if await auth(callback: callback, webAuthenticationSession: webAuthenticationSession, selectItem: { nil }) {
+            reauthRefused = false
+            return .success
+        }
+        if signedInDifferentAccount {
+            return .differentAccount
+        }
+        if let lastAuthError {
+            return .failed(lastAuthError)
+        }
+        return .cancelled
     }
 
     func checkToken() async -> Bool {

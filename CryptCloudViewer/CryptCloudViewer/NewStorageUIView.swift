@@ -56,6 +56,15 @@ struct NewStorageUIView: View {
                                         return
                                     }
                                     Task {
+                                        // A name in use is refused. newStorage would give the existing storage back
+                                        // whatever service was tapped, and a failed or cancelled sign-in below
+                                        // would then delete that storage and the storages made on it
+                                        guard await !CloudFactory.shared.storages().contains(name) else {
+                                            withAnimation {
+                                                warning = true
+                                            }
+                                            return
+                                        }
                                         guard let newitem = await CloudFactory.shared.newStorage(service: remote, tagname: name) else {
                                             return
                                         }

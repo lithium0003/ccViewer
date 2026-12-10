@@ -12,6 +12,7 @@ import GoogleCast
 
 import RemoteCloud
 import ffconverter
+internal import AuthenticationServices
 
 struct CastButton: UIViewRepresentable {
     func updateUIView(_ uiView: UIButton, context: Context) {
@@ -28,6 +29,10 @@ struct CastButton: UIViewRepresentable {
 
 struct ItemsUIView: View {
     @Environment(\.scenePhase) var scenePhase
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    // the saved sign-in of this storage was refused: the list below is what was cached before
+    @State private var needsReauth = false
+    @State private var reauthResult: ReauthResult?
 
     let storage: String
     let fileid: String
@@ -110,6 +115,7 @@ struct ItemsUIView: View {
     
     func reload(_ force: Bool = false) async {
         items = await CloudFactory.shared.data.list(storage: storage, targetID: fileid, force: force)
+        needsReauth = await CloudFactory.shared.storageList.get(storage)?.needsReauth() ?? false
         doSort()
         await getMarks()
         if fileid.contains("\t") {
@@ -151,6 +157,23 @@ struct ItemsUIView: View {
     var body: some View {
         ZStack {
             List {
+                if needsReauth {
+                    Section {
+                        Label("Sign-in is required. The saved sign-in is no longer valid.", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Button("Sign in again") {
+                            if isLoading { return }
+                            Task {
+                                reauthResult = await signInAgain(storage: storage, env: env, webAuthenticationSession: webAuthenticationSession)
+                                if case .success = reauthResult {
+                                    isLoading = true
+                                    await reload(true)
+                                    isLoading = false
+                                }
+                            }
+                        }
+                    }
+                }
                 Section {
                     ForEach(searchedItems, id: \.self) { item in
                         if item.id != nil {
@@ -285,6 +308,7 @@ struct ItemsUIView: View {
                 await reload(true)
                 isLoading = false
             }
+            .reauthAlert($reauthResult)
 
             VStack {
                 Spacer()

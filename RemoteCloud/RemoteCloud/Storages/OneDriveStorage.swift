@@ -6,6 +6,7 @@
 //  Copyright © 2019 lithium03. All rights reserved.
 //
 
+import SwiftUI
 import Foundation
 import AuthenticationServices
 import os.log
@@ -68,15 +69,17 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
             let (data, _) = try await URLSession.shared.data(for: request)
             let object = try JSONSerialization.jsonObject(with: data, options: [])
             guard let json = object as? [String: Any] else {
+                lastAuthError = "OneDrive did not sign in."
                 return false
             }
-            guard let accessToken = json["access_token"] as? String else {
+            guard let accessToken = json["access_token"] as? String,
+                  let refreshToken = json["refresh_token"] as? String,
+                  let expires_in = json["expires_in"] as? Int else {
+                lastAuthError = "OneDrive did not sign in. \(json["error"] as? String ?? "")"
                 return false
             }
-            guard let refreshToken = json["refresh_token"] as? String else {
-                return false
-            }
-            guard let expires_in = json["expires_in"] as? Int else {
+            // signing in again must be to the same drive: nothing is saved before that is known
+            guard await acceptAccount(await fetchAccountId(accessToken: accessToken)) else {
                 return false
             }
             let tokenLife = TimeInterval(expires_in)
@@ -85,9 +88,39 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
         }
         catch {
             print(error)
+            lastAuthError = "Could not reach OneDrive."
         }
         return false
     }
+    
+    /// the id of the drive
+    override func fetchAccountId(accessToken: String) async -> String? {
+        var request = URLRequest(url: URL(string: apiEndPoint)!)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
+            return nil
+        }
+        return json["id"] as? String
+    }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        if reauthRefused { return true }
+        return await getRefreshToken() == ""
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        await reauthByAuth(callback: callback, webAuthenticationSession: webAuthenticationSession)
+    }
+    
     
     override func refreshToken() async -> Bool {
         os_log("%{public}@", log: log, type: .debug, "refreshToken(onedrive:\(storageName ?? ""))")
@@ -112,6 +145,11 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 return false
             }
             guard let accessToken = json["access_token"] as? String else {
+                // expired, revoked, or the password was changed: only a new sign-in helps
+                if json["error"] as? String == "invalid_grant" {
+                    os_log("%{public}@", log: log, type: .error, "refreshToken(onedrive:\(storageName ?? "")) invalid_grant")
+                    reauthRefused = true
+                }
                 return false
             }
             guard let expires_in = json["expires_in"] as? Int else {
@@ -121,6 +159,8 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
             // Microsoft issues a new refresh token on each refresh: keep it, or the sign-in expires with the first one
             let newRefreshToken = json["refresh_token"] as? String ?? currentRefreshToken
             await saveToken(accessToken: accessToken, refreshToken: newRefreshToken.isEmpty ? currentRefreshToken : newRefreshToken, tokenLife: tokenLife)
+            reauthRefused = false
+            await rememberAccountIfMissing()
             return true
         }
         catch {

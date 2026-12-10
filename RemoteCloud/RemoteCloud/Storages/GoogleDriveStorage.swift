@@ -17,6 +17,9 @@ import GoogleSignIn
 struct GoogleLoginView: View {
     let authContinuation: CheckedContinuation<Bool, Never>
     let scopes: [String]
+    /// the address of the account to sign in to, offered first
+    var hint: String? = nil
+    var onError: ((Error) -> Void)? = nil
 
     var body: some View {
         Color.clear
@@ -25,11 +28,12 @@ struct GoogleLoginView: View {
                 Task { @MainActor in
                     do {
                         guard let rootViewController = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.rootViewController else { return }
-                        try await GIDSignIn.sharedInstance.signIn(withPresenting: rootViewController, hint: nil, additionalScopes: scopes)
+                        try await GIDSignIn.sharedInstance.signIn(withPresenting: rootViewController, hint: hint, additionalScopes: scopes)
                         authContinuation.resume(returning: true)
                     } catch {
                         // Respond to any authorization errors.
                         print(error)
+                        onError?(error)
                         authContinuation.resume(returning: false)
                     }
                 }
@@ -113,10 +117,25 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
             return true
         }
         await migrateOtherStorages()
+        guard let user = await signInInteractive(callback: callback, hint: nil) else {
+            return false
+        }
+        await saveUser(user)
+        return true
+    }
+    
+    /// Shows the Google sign-in. Returns the user who signed in, who is not saved to this storage yet.
+    func signInInteractive(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, hint: String?) async -> GIDGoogleUser? {
         let authRet = await withCheckedContinuation { authContinuation in
             Task {
                 let presentRet = await withCheckedContinuation { continuation in
-                    callback(GoogleLoginView(authContinuation: authContinuation, scopes: scope), continuation)
+                    callback(GoogleLoginView(authContinuation: authContinuation, scopes: scope, hint: hint, onError: { error in
+                        // closing the sign-in is a cancel, not an error
+                        let e = error as NSError
+                        if !(e.domain == kGIDSignInErrorDomain && e.code == GIDSignInError.canceled.rawValue) {
+                            self.lastAuthError = e.localizedDescription
+                        }
+                    }), continuation)
                 }
                 guard presentRet else {
                     authContinuation.resume(returning: false)
@@ -124,11 +143,53 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 }
             }
         }
-        guard authRet, let user = await MainActor.run(body: { GIDSignIn.sharedInstance.currentUser }) else {
-            return false
+        guard authRet else {
+            return nil
+        }
+        return await MainActor.run(body: { GIDSignIn.sharedInstance.currentUser })
+    }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        if reauthRefused {
+            return true
+        }
+        return await loadUser() == nil
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        lastAuthError = nil
+        let old = await loadUser()
+        // nothing to do while the saved sign-in works. (After a refusal checkToken can still say yes:
+        // GoogleSignIn refreshes only near expiry, and a revoked access token looks valid until then.)
+        if !reauthRefused, old != nil, await checkToken() {
+            return .success
+        }
+        await migrateOtherStorages()
+        guard let user = await signInInteractive(callback: callback, hint: old?.profile?.email) else {
+            if let lastAuthError {
+                return .failed(lastAuthError)
+            }
+            return .cancelled
+        }
+        // the same account as before: the cached items, and the storages made on this one, hold its ids.
+        // The saved user is replaced only now
+        if let oldId = old?.userID, user.userID != oldId {
+            os_log("%{public}@", log: log, type: .error, "sign in again(google:\(storageName ?? "")) another account")
+            await MainActor.run {
+                // forget the other account locally (signOut does not revoke), so no storage takes it over later
+                GIDSignIn.sharedInstance.signOut()
+            }
+            return .differentAccount
         }
         await saveUser(user)
-        return true
+        reauthRefused = false
+        return .success
     }
 
     public override func logout() async {
@@ -194,6 +255,12 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
         }
         catch {
             print(error)
+            // invalid_grant: the refresh token is revoked or expired, and only a new sign-in helps
+            let e = error as NSError
+            if e.domain == "org.openid.appauth.oauth_token", e.code == -10 {
+                os_log("%{public}@", log: log, type: .error, "refreshToken(google:\(storageName ?? "")) invalid_grant")
+                reauthRefused = true
+            }
             return false
         }
     }
@@ -242,6 +309,7 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
                     if let ecode = eobj["code"] as? Int, ecode == 401 {
                         os_log("%{public}@", log: self.log, type: .debug, "Invalid token (google:\(storageName ?? ""))")
                         // GoogleSignIn refreshes only near expiry, so retrying with the same revoked token cannot succeed
+                        self.reauthRefused = true
                         throw RetryError.Failed
                     }
                 }
@@ -290,6 +358,7 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
                         if let ecode = eobj["code"] as? Int, ecode == 401 {
                             os_log("%{public}@", log: self.log, type: .debug, "Invalid token (google:\(storageName ?? ""))")
                             // GoogleSignIn refreshes only near expiry, so retrying with the same revoked token cannot succeed
+                        self.reauthRefused = true
                             throw RetryError.Failed
                         }
                     }
