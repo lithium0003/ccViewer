@@ -45,6 +45,31 @@ public class ChildStorage: RemoteStorageBase {
         await s.cancel()
     }
     
+    // A storage made on another one has no sign-in of its own: when the base storage needs a new sign-in,
+    // so does this one, and signing in again means signing in to the base storage
+    public override var canReauth: Bool {
+        get async {
+            guard let s = await CloudFactory.shared.storageList.get(baseRootStorage) else {
+                return false
+            }
+            return await s.canReauth
+        }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        guard let s = await CloudFactory.shared.storageList.get(baseRootStorage) else {
+            return false
+        }
+        return await s.needsReauth()
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        guard let s = await CloudFactory.shared.storageList.get(baseRootStorage), await s.canReauth else {
+            return await super.reauth(callback: callback, webAuthenticationSession: webAuthenticationSession)
+        }
+        return await s.reauth(callback: callback, webAuthenticationSession: webAuthenticationSession)
+    }
+    
     private func traceRoot() async -> String {
         guard var b = await CloudFactory.shared.data.getData(storage: baseRootStorage, fileId: baseRootFileId) else {
             return ""
@@ -784,5 +809,26 @@ public class ChildStorage: RemoteStorageBase {
             return await CloudFactory.shared.storageList.get(sBaseStorage)?.targetIsMovable(srcFileId: sBaseFileId, dstFileId: dBaseFileId) ?? false
         }
         return false
+    }
+}
+
+extension InputStream {
+    // Read until the buffer is full or the stream ends. read() may return fewer bytes than asked for
+    // in the middle of a stream; the encryption loops take a short block as the last one, so a short
+    // read there would end (or corrupt) the encrypted file early.
+    // Returns the bytes read: less than maxLength only at the end of the stream, or -1 on an error.
+    func readFully(_ buffer: UnsafeMutablePointer<UInt8>, maxLength: Int) -> Int {
+        var total = 0
+        while total < maxLength {
+            let n = read(buffer + total, maxLength: maxLength - total)
+            if n < 0 {
+                return -1
+            }
+            if n == 0 {
+                break
+            }
+            total += n
+        }
+        return total
     }
 }

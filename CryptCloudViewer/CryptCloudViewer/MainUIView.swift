@@ -11,6 +11,7 @@ import CommonCrypto
 
 import RemoteCloud
 import Combine
+internal import AuthenticationServices
 
 @Observable class UserEnvObject {
     var storage: String?
@@ -53,7 +54,7 @@ struct AuthProxyView: View {
 enum HomePath: Hashable {
     case root
     case items(storage: String, fileid: String)
-    case open(storages: [String], fileids: [String], playlist: Bool)
+    case open(storages: [String], fileids: [String], idx: Int, playlist: Bool)
     case rawopen(storage: String, fileid: String)
     case txtopen(storage: String, fileid: String)
     case edit(storage: String, fileid: String)
@@ -103,8 +104,8 @@ enum HomePath: Hashable {
             EmptyView()
         case let .items(storage: storage, fileid: fileid):
             ItemsUIView(storage: storage, fileid: fileid, env: env)
-        case let .open(storages: storages, fileids: fileids, playlist: playlist):
-            OpenfileUIView(storages: storages, fileids: fileids, playlist: playlist)
+        case let .open(storages: storages, fileids: fileids, idx: idx, playlist: playlist):
+            OpenfileUIView(storages: storages, fileids: fileids, idx: idx, playlist: playlist)
         case let .rawopen(storage: storage, fileid: fileid):
             RawTextUIView(storage: storage, fileid: fileid)
         case let .txtopen(storage: storage, fileid: fileid):
@@ -130,11 +131,31 @@ enum HomePath: Hashable {
 }
 
 struct MainUIView: View {
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @State var env = UserEnvObject()
     @StateObject private var locations = LocationListModel()
+    // storages whose saved sign-in was refused, and storages which can sign in again
+    @State private var needsReauth: Set<String> = []
+    @State private var canReauth: Set<String> = []
+    @State private var reauthResult: ReauthResult?
     @State private var downloading = false
     @State private var uploading = false
     @State private var cancellables = Set<AnyCancellable>()
+
+    func refreshReauthState() async {
+        var needs: Set<String> = []
+        var can: Set<String> = []
+        for (name, s) in await CloudFactory.shared.storageList.get() {
+            if await s.canReauth {
+                can.insert(name)
+                if await s.needsReauth() {
+                    needs.insert(name)
+                }
+            }
+        }
+        needsReauth = needs
+        canReauth = can
+    }
 
     var body: some View {
         NavigationStack(path: $env.path) {
@@ -155,7 +176,13 @@ struct MainUIView: View {
                     ForEach(locations.preferences.visible, id: \.self) { name in
                         if let location = locations.details[name] {
                             NavigationLink(value: HomePath.items(storage: name, fileid: "")) {
-                                LocationRowLabel(location: location)
+                                HStack {
+                                    LocationRowLabel(location: location)
+                                    if needsReauth.contains(name) {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .foregroundStyle(.orange)
+                                    }
+                                }
                             }
                             .swipeActions {
                                 if !LocationPreferences.isLocal(name) {
@@ -163,6 +190,18 @@ struct MainUIView: View {
                                         locations.showActions(for: name)
                                     }
                                     .disabled(locations.isSaving)
+                                }
+                            }
+                            .contextMenu {
+                                if canReauth.contains(name) {
+                                    Button {
+                                        Task {
+                                            reauthResult = await signInAgain(storage: name, env: env, webAuthenticationSession: webAuthenticationSession)
+                                            await refreshReauthState()
+                                        }
+                                    } label: {
+                                        Label("Sign in again", systemImage: "person.badge.key")
+                                    }
                                 }
                             }
                         }
@@ -183,6 +222,13 @@ struct MainUIView: View {
             }
             .overlay {
                 if locations.isLoading { ProgressView() }
+            }
+            .reauthAlert($reauthResult)
+            .onAppear {
+                // also when coming back from a storage, where a sign-in may have been refused meanwhile
+                Task {
+                    await refreshReauthState()
+                }
             }
             .navigationTitle(HomePath.root.toString)
             .toolbarTitleDisplayMode(.inline)
@@ -230,7 +276,15 @@ struct MainUIView: View {
                         Task { uploading = await UploadProgressManeger.shared.progressManeger.isPresent() }
                     }
                     .store(in: &cancellables)
+                CloudFactory.shared.subject
+                    .sink { _ in
+                        Task {
+                            await refreshReauthState()
+                        }
+                    }
+                    .store(in: &cancellables)
                 await locations.refresh()
+                await refreshReauthState()
             }
         }
         .modifier(LocationAlerts(locations: locations))

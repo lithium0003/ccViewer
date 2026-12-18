@@ -12,6 +12,7 @@ import CoreData
 import SwiftUI
 import AuthenticationServices
 
+import Network
 import SMBClient
 
 struct SambaLoginView: View {
@@ -23,22 +24,43 @@ struct SambaLoginView: View {
     @State var textHost = ""
     @State var textUser = ""
     @State var textPass = ""
+    @State var showPassword = false
+    /// signing in again: the server and the user stay as they are
+    var presetHost: String? = nil
+    var presetUser = ""
 
     var body: some View {
         ZStack {
             Form {
                 Section("Host") {
                     TextField("localhost", text: $textHost)
+                        .disabled(presetHost != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }
                 Section("Username") {
                     TextField("(Optional)", text: $textUser)
+                        .disabled(presetHost != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }
                 Section("Password") {
-                    SecureField("(Optional)", text: $textPass)
+                    HStack {
+                        if showPassword {
+                            TextField("(Optional)", text: $textPass)
+                                .textInputAutocapitalization(.never)
+                                .disableAutocorrection(true)
+                        } else {
+                            SecureField("(Optional)", text: $textPass)
+                        }
+                        Button {
+                            showPassword.toggle()
+                        } label: {
+                            Image(systemName: showPassword ? "eye.slash" : "eye")
+                                .tint(showPassword ? .accentColor : .gray)
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
                 Button("Connect") {
                     if textHost.isEmpty {
@@ -67,6 +89,12 @@ struct SambaLoginView: View {
                     }
                     .scaleEffect(3)
                     .cornerRadius(10)
+            }
+        }
+        .onAppear {
+            if let presetHost, textHost.isEmpty {
+                textHost = presetHost
+                textUser = presetUser
             }
         }
         .onDisappear {
@@ -104,32 +132,49 @@ public class SambaStorage: NetworkStorage {
 
     actor SessionList {
         var sessions: [UUID: Session] = [:]
-        var availableIdx: Set<UUID> = []
+        var available: [UUID] = []
+        var lastUsed: [UUID: Date] = [:]
         var fileSemaphore: [String: Semaphore] = [:]
 
         var count: Int {
             sessions.count
         }
         
-        func addSession(_ session: Session) {
+        func addSession(_ session: Session) -> UUID {
             let id = UUID()
             sessions[id] = session
-            availableIdx.insert(id)
+            lastUsed[id] = Date()
+            return id
         }
         
-        func popSession() -> (UUID, Session)? {
-            guard let id = availableIdx.popFirst(), let session = sessions[id] else {
-                return nil
+        func popSession() -> (UUID, Session, Date)? {
+            while !available.isEmpty {
+                let id = available.removeLast()
+                if let session = sessions[id] {
+                    return (id, session, lastUsed[id] ?? .distantPast)
+                }
             }
-            return (id, session)
+            return nil
         }
         
         func returnSession(_ id: UUID) {
-            availableIdx.insert(id)
+            guard sessions[id] != nil else { return }
+            lastUsed[id] = Date()
+            available.append(id)
         }
         
         func removeSession(_ id: UUID) {
             sessions.removeValue(forKey: id)
+            lastUsed.removeValue(forKey: id)
+            available.removeAll(where: { $0 == id })
+        }
+        
+        func removeAll() -> [Session] {
+            let all = Array(sessions.values)
+            sessions.removeAll()
+            lastUsed.removeAll()
+            available.removeAll()
+            return all
         }
         
         func getFileSemaphore(forPath path: String) -> Semaphore {
@@ -148,6 +193,11 @@ public class SambaStorage: NetworkStorage {
         let username: String
         let password: String
         let sessionList = SessionList()
+        static let poolSize = 5
+        /// one per session in use: a call waits here for a free session instead of failing
+        let slots = Semaphore(value: SessionManager.poolSize)
+        /// a session idle longer than this is checked with an echo before use
+        static let idleCheck: TimeInterval = 30
         let calendar = Calendar(identifier: .gregorian)
         lazy var time1601: Date = {
             var comps = DateComponents()
@@ -163,49 +213,92 @@ public class SambaStorage: NetworkStorage {
             self.password = password
         }
         
-        func connect() async throws {
-            if await sessionList.count >= 5 {
-                return
+        /// true when the error means the session (or its connection) can no longer be used:
+        /// it is dropped, and the call is worth retrying on another session.
+        /// An error answer from the server about the request itself (not found, access denied...) is neither.
+        static func isSessionError(_ error: Error) -> Bool {
+            if let e = error as? ErrorResponse {
+                let status = NTStatus(e.header.status)
+                return status == .networkNameDeleted || status == .userSessionDeleted || status == .networkSessionExpired
             }
-            while await sessionList.count < 5 {
-                let session = Session(host: host)
+            return error is ConnectionError || error is NWError
+        }
+        
+        func newSession() async throws -> Session {
+            let session = Session(host: host)
+            do {
                 try await session.connect()
                 try await session.negotiate()
-                
                 try await session.sessionSetup(username: username, password: password)
-                await sessionList.addSession(session)
             }
+            catch {
+                session.disconnect()
+                throw error
+            }
+            return session
+        }
+        
+        /// check that the server can be reached with these credentials
+        func connect() async throws {
+            try await runSession { _ in }
         }
         
         func disconnect() async {
-            while let (idx, session) = await sessionList.popSession() {
+            for session in await sessionList.removeAll() {
                 session.disconnect()
-                await sessionList.removeSession(idx)
             }
+        }
+        
+        /// a session for one call: an idle one (checked with an echo if unused for a while) or a new one
+        private func takeSession() async throws -> (UUID, Session) {
+            while let (idx, session, lastUsed) = await sessionList.popSession() {
+                if Date().timeIntervalSince(lastUsed) < SessionManager.idleCheck {
+                    return (idx, session)
+                }
+                do {
+                    _ = try await session.echo()
+                    return (idx, session)
+                }
+                catch {
+                    print(error)
+                    session.disconnect()
+                    await sessionList.removeSession(idx)
+                }
+            }
+            // holding a slot, fewer than poolSize sessions are in use, so a new one keeps the pool within its size
+            let session = try await newSession()
+            return (await sessionList.addSession(session), session)
         }
 
         func runSession<T>(_ callback: (Session) async throws -> T) async throws -> T {
-            for _ in 0..<5 {
-                try await connect()
-                if let (idx, session) = await sessionList.popSession() {
-                    do {
-                        try await session.echo()
-                    }
-                    catch {
-                        print(error)
-                        session.disconnect()
-                        await sessionList.removeSession(idx)
-                        continue
-                    }
-                    defer {
-                        Task {
-                            await sessionList.returnSession(idx)
-                        }
-                    }
-                    return try await callback(session)
-                }
+            await slots.wait()
+            let idx: UUID
+            let session: Session
+            do {
+                (idx, session) = try await takeSession()
             }
-            throw NSError(domain: "SambaStorage", code: -1, userInfo: nil)
+            catch {
+                await slots.signal()
+                throw error
+            }
+            // the callback has finished with the session (files closed) before it goes back to the pool
+            do {
+                let ret = try await callback(session)
+                await sessionList.returnSession(idx)
+                await slots.signal()
+                return ret
+            }
+            catch {
+                if SessionManager.isSessionError(error) {
+                    session.disconnect()
+                    await sessionList.removeSession(idx)
+                }
+                else {
+                    await sessionList.returnSession(idx)
+                }
+                await slots.signal()
+                throw error
+            }
         }
 
         func enumShareAll() async throws -> [Share] {
@@ -231,11 +324,19 @@ public class SambaStorage: NetworkStorage {
             return try await runSession { session in
                 let sem = await sessionList.getFileSemaphore(forPath: "\(share)/\(path)")
                 await sem.wait()
-                defer {
-                    Task {
-                        await sem.signal()
-                    }
+                do {
+                    let ret = try await readLocked(session: session, share: share, path: path, start: start, length: length)
+                    await sem.signal()
+                    return ret
                 }
+                catch {
+                    await sem.signal()
+                    throw error
+                }
+            }
+        }
+        
+        private func readLocked(session: Session, share: String, path: String, start: Int64?, length: Int64?) async throws -> Data {
                 if let prevTree = session.connectedTree, prevTree != share {
                     try await session.treeDisconnect()
                     try await session.treeConnect(path: share)
@@ -253,30 +354,38 @@ public class SambaStorage: NetworkStorage {
                     name: path
                 )
                 let obj = FileObject(fileId: response.fileId, size: response.endOfFile)
-                defer {
-                    Task {
-                        try await session.close(fileId: obj.fileId)
-                    }
+                do {
+                    let data = try await readOpened(session: session, obj: obj, start: start, length: length)
+                    // closed before the session goes back to the pool
+                    _ = try? await session.close(fileId: obj.fileId)
+                    return data
                 }
-                
-                let s = UInt64(start ?? 0)
-                let len = UInt64(length ?? Int64(obj.size - s))
-                var offset = s
+                catch {
+                    _ = try? await session.close(fileId: obj.fileId)
+                    throw error
+                }
+        }
+        
+        private func readOpened(session: Session, obj: FileObject, start: Int64?, length: Int64?) async throws -> Data {
+                let s = UInt64(max(0, start ?? 0))
+                // never past the end of the file: a start beyond it reads nothing
+                let available = obj.size > s ? obj.size - s : 0
+                let len = min(UInt64(max(0, length ?? Int64(available))), available)
                 var buffer = Data()
                 
-                var response2: Read.Response
-                repeat {
-                    response2 = try await session.read(
+                while UInt64(buffer.count) < len {
+                    let response2 = try await session.read(
                         fileId: obj.fileId,
-                        offset: offset,
-                        length: UInt32(len & 0xffffffff),
+                        offset: s + UInt64(buffer.count),
+                        length: UInt32(min(len - UInt64(buffer.count), UInt64(UInt32.max))),
                     )
-                    
                     buffer.append(response2.buffer)
-                    offset = s + UInt64(buffer.count)
-                } while NTStatus(response2.header.status) != .endOfFile && buffer.count < len
-                return buffer[0..<len]
-            }
+                    // the file may have become shorter since it was opened: stop instead of asking again forever
+                    if NTStatus(response2.header.status) == .endOfFile || response2.buffer.isEmpty {
+                        break
+                    }
+                }
+                return buffer.count > Int(len) ? buffer.prefix(Int(len)) : buffer
         }
 
         func createDirectory(share: String, path: String, newname: String) async throws -> String? {
@@ -376,7 +485,19 @@ public class SambaStorage: NetworkStorage {
                     name: path
                 )
                 let obj = FileObject(fileId: response.fileId, size: response.endOfFile)
-
+                do {
+                    let ret = try await writeOpened(session: session, obj: obj, url: url, progress: progress)
+                    try await session.close(fileId: obj.fileId)
+                    return ret
+                }
+                catch {
+                    _ = try? await session.close(fileId: obj.fileId)
+                    throw error
+                }
+            }
+        }
+        
+        private func writeOpened(session: Session, obj: FileObject, url: URL, progress: ((Int64, Int64) async throws -> Void)?) async throws -> Bool {
                 let handle = try FileHandle(forReadingFrom: url)
                 defer {
                     try? handle.close()
@@ -401,10 +522,7 @@ public class SambaStorage: NetworkStorage {
                     offset += UInt64(srcData.count)
                     try await progress?(Int64(offset), Int64(fileSize))
                 }
-
-                try await session.close(fileId: obj.fileId)
                 return true
-            }
         }
     }
     var sessionManager: SessionManager!
@@ -491,6 +609,101 @@ public class SambaStorage: NetworkStorage {
         return authRet
     }
     
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        reauthRefused
+    }
+    
+    /// the server refused the user or the password (not: could not be reached, or no access to one folder)
+    static func isLogonError(_ error: Error) -> Bool {
+        guard let e = error as? ErrorResponse else { return false }
+        // logon failure, account restriction, invalid logon hours, invalid workstation, password expired,
+        // account disabled, account expired, password must change, account locked out
+        return [0xC000006D, 0xC000006E, 0xC000006F, 0xC0000070, 0xC0000071, 0xC0000072, 0xC0000193, 0xC0000224, 0xC0000234].contains(UInt32(e.header.status))
+    }
+    
+    func noteLogonError(_ error: Error) {
+        if SambaStorage.isLogonError(error) {
+            os_log("%{public}@", log: log, type: .error, "logon refused (Samba:\(storageName ?? ""))")
+            reauthRefused = true
+        }
+    }
+    
+    /// The new password is tried on sessions of its own, and saved only when the server takes it.
+    func reauthCallback(_ host: String, _ user: String, _ pass: String) async -> Bool {
+        let host = await accessHost()
+        let user = await accessUsername()
+        // A server can let a sign-in it does not know in as a guest (e.g. an empty password while the account
+        // is disabled): that is not this user, and must not replace the saved password
+        if user != "" {
+            let probe = Session(host: host)
+            defer { probe.disconnect() }
+            do {
+                try await probe.connect()
+                try await probe.negotiate()
+                let answer = try await probe.sessionSetup(username: user, password: pass)
+                if answer.sessionFlags.contains(.guest) || answer.sessionFlags.contains(.nullSession) {
+                    os_log("%{public}@", log: log, type: .error, "signed in as a guest only (Samba:\(storageName ?? ""))")
+                    lastAuthError = "The server refused the user or the password."
+                    return false
+                }
+            }
+            catch {
+                print(error)
+                lastAuthError = SambaStorage.isLogonError(error) ? "The server refused the user or the password." : "Could not connect to the server."
+                return false
+            }
+        }
+        let trial = SessionManager(host: host, username: user, password: pass)
+        do {
+            try await trial.connect()
+        }
+        catch {
+            print(error)
+            await trial.disconnect()
+            lastAuthError = SambaStorage.isLogonError(error) ? "The server refused the user or the password." : "Could not connect to the server."
+            return false
+        }
+        let _ = await setKeyChain(key: "\(storageName ?? "")_accessPassword", value: pass)
+        cache_accessPassword = pass
+        let old = sessionManager
+        sessionManager = trial
+        await old?.disconnect()
+        reauthRefused = false
+        return true
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        lastAuthError = nil
+        let host = await accessHost()
+        let user = await accessUsername()
+        let ret = await withCheckedContinuation { authContinuation in
+            Task {
+                let presentRet = await withCheckedContinuation { continuation in
+                    callback(SambaLoginView(authContinuation: authContinuation, callback: reauthCallback, onDismiss: {
+                        authContinuation.resume(returning: false)
+                    }, presetHost: host, presetUser: user), continuation)
+                }
+                guard presentRet else {
+                    authContinuation.resume(returning: false)
+                    return
+                }
+            }
+        }
+        if ret {
+            return .success
+        }
+        if let lastAuthError {
+            return .failed(lastAuthError)
+        }
+        return .cancelled
+    }
+    
     public override func logout() async {
         Task {
             await disconnect()
@@ -529,6 +742,8 @@ public class SambaStorage: NetworkStorage {
                 if fileId == "" {
                     do {
                         let shares = try await sessionManager.enumShareAll()
+                        // the server takes the saved sign-in (again): e.g. the account was enabled again
+                        self.reauthRefused = false
                         let shareNames = shares.filter({ $0.name != "IPC$" }).map({ $0.name })
                         
                         await viewContext.perform {
@@ -566,13 +781,16 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
-                        throw RetryError.Retry
+                        self.noteLogonError(error)
+                        // a dropped session is retried on another one; an answer about the request itself would only repeat
+                        throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
                 }
                 else if let share = fileId.components(separatedBy: "/").first {
                     let dirPath = fileId.components(separatedBy: "/").dropFirst().joined(separator: "/")
                     do {
                         let files = try await sessionManager.queryDirectory(share: share, path: dirPath)
+                        self.reauthRefused = false
                         
                         let validFiles = files
                             .filter { $0.fileName != "." && $0.fileName != ".." && !$0.fileName.hasPrefix("._") }
@@ -630,14 +848,15 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
-                        throw RetryError.Retry
+                        self.noteLogonError(error)
+                        // a dropped session is retried on another one; an answer about the request itself would only repeat
+                        throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
                 }
             })
         }
         catch {
             print(error)
-            await disconnect()
         }
     }
     
@@ -663,7 +882,9 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
-                        throw RetryError.Retry
+                        self.noteLogonError(error)
+                        // a dropped session is retried on another one; an answer about the request itself would only repeat
+                        throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
                 }
                 return nil
@@ -671,7 +892,6 @@ public class SambaStorage: NetworkStorage {
         }
         catch {
             print(error)
-            await disconnect()
             return nil
         }
     }
@@ -721,7 +941,9 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
-                        throw RetryError.Retry
+                        self.noteLogonError(error)
+                        // a dropped session is retried on another one; an answer about the request itself would only repeat
+                        throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
                 }
                 return nil
@@ -729,7 +951,6 @@ public class SambaStorage: NetworkStorage {
         }
         catch {
             print(error)
-            await disconnect()
             return nil
         }
     }
@@ -769,7 +990,9 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
-                        throw RetryError.Retry
+                        self.noteLogonError(error)
+                        // a dropped session is retried on another one; an answer about the request itself would only repeat
+                        throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
                 }
                 return false
@@ -777,7 +1000,6 @@ public class SambaStorage: NetworkStorage {
         }
         catch {
             print(error)
-            await disconnect()
             return false
         }
     }
@@ -817,7 +1039,9 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
-                        throw RetryError.Retry
+                        self.noteLogonError(error)
+                        // a dropped session is retried on another one; an answer about the request itself would only repeat
+                        throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
                 }
                 return nil
@@ -825,7 +1049,6 @@ public class SambaStorage: NetworkStorage {
         }
         catch {
             print(error)
-            await disconnect()
             return nil
         }
     }
@@ -866,7 +1089,9 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
-                        throw RetryError.Retry
+                        self.noteLogonError(error)
+                        // a dropped session is retried on another one; an answer about the request itself would only repeat
+                        throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
                 }
                 return nil
@@ -874,7 +1099,6 @@ public class SambaStorage: NetworkStorage {
         }
         catch {
             print(error)
-            await disconnect()
             return nil
         }
     }
@@ -890,7 +1114,9 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
-                        throw RetryError.Retry
+                        self.noteLogonError(error)
+                        // a dropped session is retried on another one; an answer about the request itself would only repeat
+                        throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
                 }
                 return nil
@@ -898,7 +1124,6 @@ public class SambaStorage: NetworkStorage {
         }
         catch {
             print(error)
-            await disconnect()
             return nil
         }
     }
@@ -956,7 +1181,9 @@ public class SambaStorage: NetworkStorage {
                     }
                     catch {
                         print(error)
-                        throw RetryError.Retry
+                        self.noteLogonError(error)
+                        // a dropped session is retried on another one; an answer about the request itself would only repeat
+                        throw SessionManager.isSessionError(error) ? RetryError.Retry : error
                     }
                 }
                 return nil
@@ -964,7 +1191,6 @@ public class SambaStorage: NetworkStorage {
         }
         catch {
             print(error)
-            await disconnect()
             return nil
         }
     }

@@ -79,7 +79,7 @@ void decode_thread(struct convert_param *stream)
     int64_t packet_count = -1;
 
     Converter *converter = (Converter *)stream->converter;
-    
+ 
     converter->failed = true;
     converter->videoStream.clear();
     converter->audioStream.clear();
@@ -96,8 +96,7 @@ void decode_thread(struct convert_param *stream)
                                              NULL,
                                              stream->seek
                                              );
-    AVPacket packet = { 0 }, *inpkt = &packet;
-    bool error = false;
+    AVPacket packet = { }, *inpkt = &packet;
     converter->pFormatCtx->pb = pIoCtx;
     char *filename = stream->name;
     double start_skip = stream->start;
@@ -323,7 +322,6 @@ void decode_thread(struct convert_param *stream)
     else {
         std::shared_ptr<Converter::VideoStreamInfo> info(new Converter::VideoStreamInfo(converter));
         info->video_start_pts = 0;
-        info->video_eof = true;
         converter->video_info.push_back(info);
         converter->main_video = 0;
     }
@@ -403,13 +401,16 @@ void decode_thread(struct convert_param *stream)
             av_packet_unref(inpkt);
             if (ret1 == AVERROR(EAGAIN))
                 continue;
-            if ((ret1 == AVERROR_EOF) || (ret1 = AVERROR(EIO))) {
-                if (error || converter->pFormatCtx->pb->eof_reached) {
-                    if (ret1 == AVERROR_EOF) {
-                        av_log(NULL, AV_LOG_INFO, "decoder EOF\n");
+            // same as ffplay: decide by the state of the input, not by the error value.
+            // read_packet returns AVERROR_EXIT when it gives up, which sets pb->error and eof_reached.
+            AVIOContext *pb = converter->pFormatCtx->pb;
+            if (ret1 == AVERROR_EOF || (pb && (avio_feof(pb) || pb->error))) {
+                {
+                    if (pb && pb->error) {
+                        av_log(NULL, AV_LOG_INFO, "decoder I/O Error\n");
                     }
                     else {
-                        av_log(NULL, AV_LOG_INFO, "decoder I/O Error\n");
+                        av_log(NULL, AV_LOG_INFO, "decoder EOF\n");
                     }
                     if (converter->videoStream.size() > 0) {
                         av_log(NULL, AV_LOG_INFO, "video EOF request\n");
@@ -432,11 +433,12 @@ void decode_thread(struct convert_param *stream)
                     
                     break;
                 }
-                error = true;
             }
+            // other errors (a broken packet etc.) are temporary: keep reading
             char buf[AV_ERROR_MAX_STRING_SIZE];
             char *errstr = av_make_error_string(buf, AV_ERROR_MAX_STRING_SIZE, ret1);
             av_log(NULL, AV_LOG_ERROR, "error av_read_frame() %d %s\n", ret1, errstr);
+            av_usleep(10*1000);
             continue;
         }
         
@@ -456,7 +458,6 @@ void decode_thread(struct convert_param *stream)
                     char buf[AV_ERROR_MAX_STRING_SIZE];
                     char *errstr = av_make_error_string(buf, AV_ERROR_MAX_STRING_SIZE, ret1);
                     av_log(NULL, AV_LOG_ERROR, "error avformat_seek_file() %d %s\n", ret1, errstr);
-                    error = true;
                 }
             }
             start_skip = NAN;
@@ -469,7 +470,6 @@ void decode_thread(struct convert_param *stream)
             continue;
         }
 
-        error = false;
         bool found = false;
         // Is this a packet from the video stream?
         for(int i = 0; i < converter->videoStream.size(); i++) {
@@ -559,7 +559,7 @@ void decode_thread(struct convert_param *stream)
     }
     
 finish:
-    ;
+    stream->finish(stream->stream);
 failed_run:
     converter->Quit();
     while (!converter->IsQuit(true)) {
@@ -588,8 +588,8 @@ void video_dummy_thread(Converter *is)
     int index = 0;
     av_log(NULL, AV_LOG_INFO, "video_thread %d start\n", index);
     auto encode = ((struct convert_param *)is->param)->encode;
-    auto finish = ((struct convert_param *)is->param)->finish;
     auto stream = ((struct convert_param *)is->param)->stream;
+    auto is_need_wait = ((struct convert_param *)is->param)->is_need_wait;
     int out_width = 1920;
     int out_height = 1080;
     AVFrame outputFrame = { 0 };
@@ -605,18 +605,12 @@ void video_dummy_thread(Converter *is)
 
     av_log(NULL, AV_LOG_INFO, "video_thread %d read loop\n", index);
     is->video_info[index]->video_clock_start = 0;
-    while (true) {
-        if (is->IsQuit()) break;
-        if(!__builtin_isfinite(is->audio_info[index]->audio_last_pts)) {
-            av_usleep(1000);
+    while (!is->IsQuit()) {
+        if (is_need_wait(stream, 0) > 0) {
+            av_usleep(10*1000);
             continue;
         }
-        if(pts - 1 > is->audio_info[index]->audio_last_pts) {
-            av_usleep(100);
-            continue;
-        }
-
-        int key = 1;
+        int key = (count % 10) == 0 ? 1 : 0;
         if (pts > is->media_duration) {
             break;
         }
@@ -625,8 +619,10 @@ void video_dummy_thread(Converter *is)
     }
 loopend:
     av_log(NULL, AV_LOG_INFO, "video_thread loop end %d\n", index);
+    if (!is->IsQuit()) {
+        ((struct convert_param *)is->param)->finish_stream(stream, 0);
+    }
     is->video_info[index]->videoq.clear();
-    finish(stream);
 finish:
     av_frame_unref(&outputFrame);
     is->video_info[index]->video_eof = true;
@@ -640,9 +636,9 @@ void video_thread(Converter *is, int index)
 {
     av_log(NULL, AV_LOG_INFO, "video_thread %d start\n", index);
     auto encode = ((struct convert_param *)is->param)->encode;
-    auto finish = ((struct convert_param *)is->param)->finish;
     auto stream = ((struct convert_param *)is->param)->stream;
     auto duration = ((struct convert_param *)is->param)->duration;
+    auto is_need_wait = ((struct convert_param *)is->param)->is_need_wait;
     AVPacket packet = { 0 }, *inpkt = &packet;
     AVCodecContext *video_ctx = is->video_info[index]->video_ctx.get();
     AVFrame frame1 = { 0 };
@@ -685,7 +681,7 @@ void video_thread(Converter *is, int index)
     }
     
     av_log(NULL, AV_LOG_INFO, "video_thread %d read loop\n", index);
-    while (true) {
+    while (!is->IsQuit()) {
         if (is->video_info[index]->video_eof) {
             break;
         }
@@ -696,7 +692,10 @@ void video_thread(Converter *is, int index)
             packet = { 0 };
             break;
         }
-        if (is->IsQuit()) break;
+        if (is_need_wait(stream, 0) > 0) {
+            av_usleep(10*1000);
+            continue;
+        }
         
         if(packet.data) {
             if (strcmp((char *)packet.data, FLUSH_STR) == 0) {
@@ -849,6 +848,10 @@ void video_thread(Converter *is, int index)
                     
                     encode(stream, pts, key, outputFrame.data, outputFrame.linesize, outputFrame.height);
                     is->video_info[index]->video_prev_pts = pts_t;
+
+                    while (!is->IsQuit(true) && is_need_wait(stream, 0) > 0) {
+                        av_usleep(10*1000);
+                    }
                 } //while(av_buffersink_get_frame)
                 
                 if (!inframe) {
@@ -867,9 +870,12 @@ void video_thread(Converter *is, int index)
     }//while(true)
 loopend:
     av_log(NULL, AV_LOG_INFO, "video_thread loop end %d\n", index);
+    if (!inframe && is->main_video == index && !is->IsQuit()) {
+        // reached the end of the input: finalize the video playlist now (short media)
+        ((struct convert_param *)is->param)->finish_stream(stream, 0);
+    }
     is->video_info[index]->videoq.clear();
     sws_freeContext(sws_context);
-    finish(stream);
 finish:
     av_frame_unref(&outputFrame);
     is->video_info[index]->video_eof = true;
@@ -986,6 +992,69 @@ bool Converter::Configure_VideoFilter(AVFilterContext **filt_in, AVFilterContext
             return false;
         filt_input = filt_deint;
     }
+    // apply the display matrix (rotation / flip) like ffplay's autorotate
+    {
+        const int32_t *displaymatrix = NULL;
+        const AVFrameSideData *sd = av_frame_get_side_data(frame, AV_FRAME_DATA_DISPLAYMATRIX);
+        if (sd) {
+            displaymatrix = (const int32_t *)sd->data;
+        }
+        if (!displaymatrix) {
+            const AVPacketSideData *psd = av_packet_side_data_get(video->video_st->codecpar->coded_side_data,
+                                                                  video->video_st->codecpar->nb_coded_side_data,
+                                                                  AV_PKT_DATA_DISPLAYMATRIX);
+            if (psd) {
+                displaymatrix = (const int32_t *)psd->data;
+            }
+        }
+        double theta = 0;
+        if (displaymatrix) {
+            theta = -round(av_display_rotation_get(displaymatrix));
+            if (isnan(theta)) theta = 0;
+        }
+        theta -= 360 * floor(theta / 360 + 0.9 / 360);
+
+        auto insert_filter = [&](const char *name, const char *fargs) -> bool {
+            AVFilterContext *filt = NULL;
+            if (avfilter_graph_create_filter(&filt, avfilter_get_by_name(name), name, fargs, NULL, graph) < 0) {
+                av_log(NULL, AV_LOG_ERROR, "Cannot create %s filter\n", name);
+                return false;
+            }
+            if (avfilter_link(filt_input, 0, filt, 0) != 0) {
+                return false;
+            }
+            filt_input = filt;
+            return true;
+        };
+
+        if (displaymatrix) {
+            av_log(NULL, AV_LOG_INFO, "video rotation %f\n", theta);
+            bool ok = true;
+            if (fabs(theta - 90) < 1.0) {
+                ok = insert_filter("transpose", displaymatrix[3] > 0 ? "cclock_flip" : "clock");
+            }
+            else if (fabs(theta - 180) < 1.0) {
+                if (displaymatrix[0] < 0)
+                    ok = ok && insert_filter("hflip", NULL);
+                if (displaymatrix[4] < 0)
+                    ok = ok && insert_filter("vflip", NULL);
+            }
+            else if (fabs(theta - 270) < 1.0) {
+                ok = insert_filter("transpose", displaymatrix[3] < 0 ? "clock_flip" : "cclock");
+            }
+            else if (fabs(theta) > 1.0) {
+                char rotate_buf[64];
+                snprintf(rotate_buf, sizeof(rotate_buf), "%f*PI/180", theta);
+                ok = insert_filter("rotate", rotate_buf);
+            }
+            else if (displaymatrix[4] < 0) {
+                ok = insert_filter("vflip", NULL);
+            }
+            if (!ok) {
+                return false;
+            }
+        }
+    }
     {
         snprintf(args, sizeof(args), "iw*sar:ih");
         if (avfilter_graph_create_filter(
@@ -1055,6 +1124,7 @@ void audio_thread(Converter *is, int index)
     auto encode = ((struct convert_param *)is->param)->encode_sound;
     auto stream = ((struct convert_param *)is->param)->stream;
     auto duration = ((struct convert_param *)is->param)->duration;
+    auto is_need_wait = ((struct convert_param *)is->param)->is_need_wait;
     AVCodecContext *aCodecCtx = is->audio_info[index]->audio_ctx.get();
     AVPacket pkt = { 0 }, *inpkt = &pkt;
     AVFrame audio_frame_in = { 0 }, *inframe = &audio_frame_in;
@@ -1072,9 +1142,12 @@ void audio_thread(Converter *is, int index)
     double delta_pts = 0;
     double pts_offset = 0.0;
 
-    while(true) {
+    while(!is->IsQuit()) {
+        if (is_need_wait(stream, index + 1) > 0) {
+            av_usleep(10*1000);
+            continue;
+        }
         int ret;
-        if (is->IsQuit()) break;
         if (inpkt) {
             if ((ret = is->audio_info[index]->audioq.get(inpkt, 1)) < 0) {
                 av_log(NULL, AV_LOG_INFO, "audio %d Quit\n", index);
@@ -1170,23 +1243,27 @@ void audio_thread(Converter *is, int index)
                             
                             pts_t0 += 0x1FFFFFFFF;
                         }
-                        while(is->main_video < 0) {
-                            if(is->IsQuit()) goto quit_audio;
-                            av_usleep(10*1000);
-                        }
-                        // wait video
-                        while(isnan(is->video_info[is->main_video]->video_clock_start)) {
-                            if(is->IsQuit()) goto quit_audio;
-                            av_usleep(10*1000);
-                        }
-                        if(is->video_info[is->main_video]->video_start_pts != AV_NOPTS_VALUE && is->video_info[is->main_video]->video_start_pts > 0x1FFFFFFFF && pts_t0 < is->video_info[is->main_video]->video_start_pts - 0x1FFFFFFF) {
-                            pts_t0 += 0x1FFFFFFFF;
+                        if(!is->videoStream.empty()) {
+                            while(is->main_video < 0) {
+                                if(is->IsQuit()) goto quit_audio;
+                                av_usleep(5*1000);
+                            }
+                            // wait video
+                            while(isnan(is->video_info[is->main_video]->video_clock_start)) {
+                                if(is->IsQuit()) goto quit_audio;
+                                av_usleep(5*1000);
+                            }
+                            if(is->video_info[is->main_video]->video_start_pts != AV_NOPTS_VALUE && is->video_info[is->main_video]->video_start_pts > 0x1FFFFFFFF && pts_t0 < is->video_info[is->main_video]->video_start_pts - 0x1FFFFFFF) {
+                                pts_t0 += 0x1FFFFFFFF;
+                            }
                         }
                         //av_log(NULL, AV_LOG_INFO, "audio %d pts %lld\n", index, pts_t0);
                         pts = av_q2d(is->audio_info[index]->audio_st->time_base)*pts_t0;
                         //av_log(NULL, AV_LOG_INFO, "audio %d clock %f\n", index, pts);
                         
-                        pts -= is->video_info[is->main_video]->video_clock_start;
+                        if(!is->videoStream.empty()) {
+                            pts -= is->video_info[is->main_video]->video_clock_start;
+                        }
                         //av_log(NULL, AV_LOG_INFO, "audio %d sync clock %f\n", index, pts);
                         
                         pts += pts_offset;
@@ -1267,6 +1344,9 @@ void audio_thread(Converter *is, int index)
                         drift_samples = 20 * audio_out_sample_rate;
                     }
                     
+                    is->audio_info[index]->audio_last_pts_t = pts_t0;
+                    is->audio_info[index]->audio_last_pts = pts;
+
                     if (abs(drift_samples) < 1024) {
                         encode(stream, expected_pts, (uint8_t *)audio_buf, out_size, index);
                         is->audio_info[index]->frame_count += out_samples;
@@ -1300,8 +1380,6 @@ void audio_thread(Converter *is, int index)
                         }
                     }
                     
-                    is->audio_info[index]->audio_last_pts_t = pts_t0;
-                    is->audio_info[index]->audio_last_pts = pts;
                     av_frame_unref(&audio_frame_out);
 
                     //printf("%d,%f,%f,%lld\n", index, (double)is->audio_info[index]->frame_count / audio_out_sample_rate, pts, pts_t0);
@@ -1330,6 +1408,10 @@ void audio_thread(Converter *is, int index)
                             }
                         }
                     }
+
+                    while (!is->IsQuit(true) && is_need_wait(stream, index + 1) > 0) {
+                        av_usleep(10*1000);
+                    }
                 }//while(av_buffersink_get_frame)
                 
                 if (ret == AVERROR_EOF) {
@@ -1353,6 +1435,13 @@ void audio_thread(Converter *is, int index)
     }//while(true)
 quit_audio:
     av_log(NULL, AV_LOG_INFO, "audio_thread loop %d end\n", index);
+    if (is->audio_info.size() == 1 &&
+        is->audio_info[index]->audio_eof == is->audio_eof_enum::output_eof &&
+        !is->IsQuit()) {
+        // the only audio stream reached its end: finalize its playlist now (short media).
+        // (with several audio streams, the other threads may still pad silence into it)
+        ((struct convert_param *)is->param)->finish_stream(stream, index + 1);
+    }
     is->audio_info[index]->absent = true;
     is->audio_info[index]->audioq.clear();
     delete [] silence_buf;
@@ -1368,6 +1457,7 @@ void audio_dummy_thread(Converter *is)
     av_log(NULL, AV_LOG_INFO, "audio_thread %d start\n", index);
     auto encode = ((struct convert_param *)is->param)->encode_sound;
     auto stream = ((struct convert_param *)is->param)->stream;
+    auto is_need_wait = ((struct convert_param *)is->param)->is_need_wait;
     uint8_t  *silence_buf = NULL;
     int silence_buflen = 0;
 
@@ -1376,19 +1466,11 @@ void audio_dummy_thread(Converter *is)
     double pts = 0;
     uint64_t frame_count = 0;
     
-    while(is->main_video < 0) {
-        if(is->IsQuit()) goto quit_audio;
-        av_usleep(10*1000);
-    }
-    // wait video
-    while(isnan(is->video_info[is->main_video]->video_clock_start)) {
-        if(is->IsQuit()) goto quit_audio;
-        av_usleep(10*1000);
-    }
-
-    while(true) {
-        if (is->IsQuit()) break;
-        
+    while(!is->IsQuit()) {
+        if (is_need_wait(stream, 1) > 0) {
+            av_usleep(10*1000);
+            continue;
+        }
         int sample_count = 4096;
         int pad_size = sizeof(float) * sample_count * audio_out_channels;
         if (silence_buflen < pad_size) {
@@ -1397,15 +1479,21 @@ void audio_dummy_thread(Converter *is)
             silence_buflen = pad_size;
             memset(silence_buf, 0, pad_size);
         }
+        if (pts > is->media_duration) {
+            break;
+        }
         
+        encode(stream, pts, silence_buf, pad_size, index);
         pts += (double)(sample_count) / audio_out_sample_rate;
         frame_count += sample_count;
-        encode(stream, (double)frame_count / audio_out_sample_rate, silence_buf, pad_size, index);
 
         av_log(NULL, AV_LOG_INFO, "audio %d silence %d\n", index, sample_count);
     }//while(true)
 quit_audio:
     av_log(NULL, AV_LOG_INFO, "audio_thread loop %d end\n", index);
+    if (!is->IsQuit()) {
+        ((struct convert_param *)is->param)->finish_stream(stream, index + 1);
+    }
     delete [] silence_buf;
     av_log(NULL, AV_LOG_INFO, "audio_thread %d end\n", index);
     return;

@@ -19,6 +19,7 @@ struct convert_param {
     int arib_convert_text;
     void(*wait_to_start)(void *opaque);
     double(*set_duration)(void *opaque, double duration);
+    int(*is_need_wait)(void *opaque, int streamidx);
     int(*read_packet)(void *opaque, unsigned char *buf, int buf_size);
     long long(*seek)(void *opaque, long long offset, int whence);
     void(*cancel)(void *opaque);
@@ -28,6 +29,8 @@ struct convert_param {
     void(*finish)(void *opaque);
     void(*stream_count)(void *opaque, int audios, int main_audio, const char * const audio_language[], int subtitles, int main_subtitle, const char * const subtitle_language[]);
     void(*stream_select)(void *opaque, int *result, int video_count, const int video_index[], const char * const video_language[], int subtile_count, int const subtile_index[], const char * const subtitle_language[]);
+    // the stream (0: video, 1...: audio) reached its end: finalize its playlist now
+    void(*finish_stream)(void *opaque, int streamidx);
 };
 
 #ifdef __cplusplus

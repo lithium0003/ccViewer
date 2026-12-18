@@ -28,6 +28,7 @@ public enum CloudStorages: Hashable, Identifiable, CaseIterable {
     case GoogleDrive
     case OneDrive
     case pCloud
+    case Drime
     case WebDAV
     case Samba
     case CryptCarotDAV
@@ -67,6 +68,27 @@ public protocol RemoteStorage {
     func targetIsMovable(srcFileId: String, dstFileId: String) async -> Bool
 
     var rootName: String { get }
+
+    /// Whether this storage can sign in again while staying registered. When false, reauth is never offered.
+    var canReauth: Bool { get async }
+    /// The service refused the saved sign-in (expired, revoked, key removed): only a new sign-in helps.
+    /// A line that is down is not a reason: this is true only after a definite refusal.
+    func needsReauth() async -> Bool
+    /// Signs in again to the same account or server. It is a contract for every storage that
+    /// - nothing saved is changed unless the new sign-in works,
+    /// - a sign-in to another account or server is refused (.differentAccount),
+    /// - the storage stays registered, whatever the result.
+    func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult
+}
+
+public enum ReauthResult: Sendable {
+    case success
+    /// the user closed the sign-in
+    case cancelled
+    /// with a message to show
+    case failed(String)
+    /// signed in, but not to the account or server of this storage
+    case differentAccount
 }
 
 public class RemoteItem {
@@ -430,6 +452,8 @@ public class CloudFactory {
             return UIImage(named: "S3", in: Bundle(for: type(of: self)), compatibleWith: nil)
         case .sftp:
             return UIImage(named: "sftp", in: Bundle(for: type(of: self)), compatibleWith: nil)
+        case .Drime:
+            return UIImage(named: "drime", in: Bundle(for: type(of: self)), compatibleWith: nil)
         }
     }
     
@@ -484,6 +508,8 @@ public class CloudFactory {
             return "S3"
         case .sftp:
             return "sftp"
+        case .Drime:
+            return "Drime"
         }
     }
     
@@ -519,6 +545,8 @@ public class CloudFactory {
             return S3Storage(name: tagname)
         case .sftp:
             return SftpStorage(name: tagname)
+        case .Drime:
+            return DrimeStorage(name: tagname)
         }
     }
     
@@ -564,7 +592,7 @@ public class CloudFactory {
         await storageList.delete(tagname) { p in
             if let p {
                 await p.logout()
-                let depended = await getKeyChain(cond: "^\(tagname)_depended")
+                let depended = await getKeyChain(prefix: "\(tagname)_depended")
                 for (key, dep) in depended {
                     if let s = String(data: dep, encoding: .utf8) {
                         await delStorage(tagname: s)
@@ -593,12 +621,9 @@ public class CloudFactory {
         try? await readKeyChain(key: key)
     }
     
-    func getKeyChain(cond: String) async -> [String: Data] {
+    // the keychain items whose account starts with prefix (a storage name may hold any character, so no regex)
+    func getKeyChain(prefix: String) async -> [String: Data] {
         return await Task.detached {
-            guard let regex = try? NSRegularExpression(pattern: cond, options: []) else {
-                return [:]
-            }
-            
             let dic: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                       kSecReturnAttributes as String: kCFBooleanTrue as Any,
                                       kSecReturnData as String: kCFBooleanTrue as Any,
@@ -614,7 +639,7 @@ public class CloudFactory {
                 if let result = data as? [[String: Any]] {
                     for item in result {
                         if let account = item[kSecAttrAccount as String] as? String {
-                            if regex.numberOfMatches(in: account, options: [], range: NSRange(location: 0, length: account.count)) != 0 {
+                            if account.hasPrefix(prefix) {
                                 if let d = item[kSecValueData as String] as? Data {
                                     ret[account] = d
                                 }
@@ -791,6 +816,18 @@ public class RemoteStorageBase: NSObject, RemoteStorage {
         return await withCheckedContinuation { continuation in
             callback(DummyView(), continuation)
         }
+    }
+    
+    public var canReauth: Bool {
+        get async { false }
+    }
+    
+    public func needsReauth() async -> Bool {
+        false
+    }
+    
+    public func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        .failed("This storage cannot sign in again.")
     }
     
     @discardableResult
@@ -1092,12 +1129,17 @@ public actor Semaphore {
             let v = await group.next()!
             group.cancelAll()
             if v == .timeout {
+                guard let waiter = waiters.removeValue(forKey: id) else {
+                    // signal() handed the slot to this waiter at the same moment as the timeout:
+                    // the slot is ours, and the caller must signal() it later
+                    return .success
+                }
+                // still waiting: give the slot back, and let the waiting task end
                 OSAtomicIncrement64(&value)
                 if let i = idlist.firstIndex(of: id) {
                     idlist.remove(at: i)
                 }
-                waiters[id]?.resume()
-                waiters.removeValue(forKey: id)
+                waiter.resume()
             }
             return v
         }

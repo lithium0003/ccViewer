@@ -6,6 +6,7 @@
 //  Copyright © 2019 lithium03. All rights reserved.
 //
 
+import SwiftUI
 import Foundation
 import AuthenticationServices
 import os.log
@@ -46,22 +47,26 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
         if cache_hostname != "" {
             return cache_hostname
         }
-        if let name = storageName {
-            if let host = await getKeyChain(key: "\(name)_hostname") {
-                cache_hostname = host
-            }
+        if let name = storageName, let host = await getKeyChain(key: "\(name)_hostname"), host != "" {
+            cache_hostname = host
             return cache_hostname
         }
-        else {
-            return "api.pcloud.com"
-        }
+        // no saved host (e.g. not signed in yet): the US API host, never an empty "https:///" URL
+        return "api.pcloud.com"
     }
+    
+    /// the API host of the sign-in in progress. It replaces the saved host only when the sign-in is taken
+    var pendingHostname: String?
     
     override func signIn(_ successURL: URL) async throws -> Bool {
         let oauthToken = NSURLComponents(string: (successURL.absoluteString))?.queryItems?.filter({$0.name == "code"}).first
         let hostname = NSURLComponents(string: (successURL.absoluteString))?.queryItems?.filter({$0.name == "hostname"}).first
-        if let hostnameString = hostname?.value {
-            _ = await setKeyChain(key: "\(storageName!)_hostname", value: hostnameString)
+        // the account may be in the other region (eapi): the code is exchanged at the host of the answer
+        if let hostnameString = hostname?.value, hostnameString != "" {
+            pendingHostname = hostnameString
+        }
+        defer {
+            pendingHostname = nil
         }
         
         if let oauthTokenString = oauthToken?.value {
@@ -73,7 +78,15 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
     override func getToken(oauthToken: String) async -> Bool {
         os_log("%{public}@", log: log, type: .debug, "getToken(pCloud:\(storageName ?? ""))")
         
-        var request: URLRequest = URLRequest(url: URL(string: "https://\(await hostname())/oauth2_token")!)
+        let newHostname = pendingHostname
+        let tokenHost: String
+        if let newHostname {
+            tokenHost = newHostname
+        }
+        else {
+            tokenHost = await hostname()
+        }
+        var request: URLRequest = URLRequest(url: URL(string: "https://\(tokenHost)/oauth2_token")!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         
@@ -87,26 +100,84 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
             let (data, _) = try await URLSession.shared.data(for: request)
             let object = try JSONSerialization.jsonObject(with: data, options: [])
             guard let json = object as? [String: Any] else {
+                lastAuthError = "pCloud did not sign in."
                 return false
             }
-            print(json)
-            guard let accessToken = json["access_token"] as? String else {
+            guard let accessToken = json["access_token"] as? String,
+                  let userId = json["userid"] as? Int else {
+                lastAuthError = "pCloud did not sign in. \(json["error"] as? String ?? "")"
                 return false
             }
-            guard let userId = json["userid"] as? Int else {
+            // signing in again must be to the same user: nothing is saved before that is known
+            guard await acceptAccount(String(userId)) else {
                 return false
+            }
+            if let newHostname {
+                cache_hostname = newHostname
+                _ = await setKeyChain(key: "\(storageName!)_hostname", value: newHostname)
             }
             await saveToken(accessToken: accessToken, accountId: String(userId))
             return true
         }
         catch {
             print(error)
+            lastAuthError = "Could not reach pCloud."
         }
         return false
     }
     
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        // failIfTokenInvalid drops the token when pCloud answers that it is not valid
+        await accessToken() == ""
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        await reauthByAuth(callback: callback, webAuthenticationSession: webAuthenticationSession)
+    }
+    
+    
     override func checkToken() async -> Bool {
         return await accessToken() != ""
+    }
+    
+    /// pCloud answers an invalid or revoked token with HTTP 200 and an error result: 1000 (log in required),
+    /// 2000 (log in failed), 2094 (invalid access token), 2095 (revoked access token). Drop the token so the storage asks to sign in again.
+    /// The codes for a token are not all documented, so another 1xxx/2xxx error (which can also be about the
+    /// request: not found, already exists...) is settled by asking userinfo, which fails only for the sign-in.
+    func failIfTokenInvalid(_ result: Int?) async throws {
+        guard let result, result != 0 else { return }
+        os_log("%{public}@", log: log, type: .info, "error result \(result) (pCloud:\(storageName ?? ""))")
+        if ![1000, 2000, 2094, 2095].contains(result) {
+            guard (1000..<3000).contains(result), await signInRefused() else { return }
+        }
+        os_log("%{public}@", log: log, type: .error, "invalid token (pCloud:\(storageName ?? "")) result \(result)")
+        await tokenCache.clear()
+        if let name = storageName {
+            _ = await delKeyChain(key: "\(name)_accessToken")
+        }
+        throw RetryError.Failed
+    }
+    
+    /// userinfo answers a 1xxx/2xxx error: the token is refused. (Not: 4xxx too many tries, 5xxx server, no answer.)
+    func signInRefused() async -> Bool {
+        var request: URLRequest = URLRequest(url: URL(string: "https://\(await hostname())/userinfo")!)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+              let result = json["result"] as? Int else {
+            return false
+        }
+        if result != 0 {
+            os_log("%{public}@", log: log, type: .info, "userinfo result \(result) (pCloud:\(storageName ?? ""))")
+        }
+        return (1000..<3000).contains(result)
     }
     
     func saveToken(accessToken: String, accountId: String) async -> Void {
@@ -122,11 +193,13 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
     }
     
     public override func logout() async {
+        // super.logout() revokes the token on the account's host: forget the host only after it
+        await super.logout()
         if let name = storageName {
             let _ = await delKeyChain(key: "\(name)_accountId")
             let _ = await delKeyChain(key: "\(name)_hostname")
         }
-        await super.logout()
+        cache_hostname = ""
     }
     
     override func revokeToken(token: String) async -> Bool {
@@ -195,6 +268,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 guard let result = json["result"] as? Int, result == 0 else {
                     print(json)
+                    try await failIfTokenInvalid(json["result"] as? Int)
                     throw RetryError.Retry
                 }
                 guard let metadata = json["metadata"] as? [String: Any] else {
@@ -338,6 +412,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 guard let result = json["result"] as? Int, result == 0 else {
                     print(json)
+                    try await failIfTokenInvalid(json["result"] as? Int)
                     throw RetryError.Retry
                 }
                 guard let hosts = json["hosts"] as? [String], hosts.count > 0 else {
@@ -384,10 +459,17 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
         return await NetworkRemoteItem(path: path)
     }
     
+    /// a value for an application/x-www-form-urlencoded body: "&", "+", "=", "%" and the rest left raw would change the name
+    func formEncode(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._*")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+    
     func createfolder(folderid: Int, name: String) async -> [String: Any]? {
         do {
             return try await callWithRetry(action: { [self] in
-                let body = "folderid=\(folderid)&name=\(name)&timeformat=timestamp"
+                let body = "folderid=\(folderid)&name=\(formEncode(name))&timeformat=timestamp"
                 var request: URLRequest = URLRequest(url: URL(string: "https://\(await hostname())/createfolder")!)
                 request.httpMethod = "POST"
                 request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
@@ -402,6 +484,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 guard let result = json["result"] as? Int, result == 0 else {
                     print(json)
+                    try await failIfTokenInvalid(json["result"] as? Int)
                     throw RetryError.Retry
                 }
                 guard let metadata = json["metadata"] as? [String: Any] else {
@@ -460,6 +543,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 guard let result = json["result"] as? Int, result == 0 else {
                     print(json)
+                    try await failIfTokenInvalid(json["result"] as? Int)
                     throw RetryError.Retry
                 }
                 return true
@@ -488,6 +572,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 guard let result = json["result"] as? Int, result == 0 else {
                     print(json)
+                    try await failIfTokenInvalid(json["result"] as? Int)
                     throw RetryError.Retry
                 }
                 return true
@@ -537,7 +622,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                     rename += "&tofolderid=\(toFolderId)"
                 }
                 if let toName = toName {
-                    rename += "&toname=\(toName)"
+                    rename += "&toname=\(formEncode(toName))"
                 }
                 var request: URLRequest = URLRequest(url: URL(string: "https://\(await hostname())/renamefile")!)
                 request.httpMethod = "POST"
@@ -553,6 +638,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 guard let result = json["result"] as? Int, result == 0 else {
                     print(json)
+                    try await failIfTokenInvalid(json["result"] as? Int)
                     throw RetryError.Retry
                 }
                 guard let metadata = json["metadata"] as? [String: Any] else {
@@ -578,7 +664,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                     rename += "&tofolderid=\(toFolderId)"
                 }
                 if let toName = toName {
-                    rename += "&toname=\(toName)"
+                    rename += "&toname=\(formEncode(toName))"
                 }
                 var request: URLRequest = URLRequest(url: URL(string: "https://\(await hostname())/renamefolder")!)
                 request.httpMethod = "POST"
@@ -594,6 +680,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 guard let result = json["result"] as? Int, result == 0 else {
                     print(json)
+                    try await failIfTokenInvalid(json["result"] as? Int)
                     throw RetryError.Retry
                 }
                 guard let metadata = json["metadata"] as? [String: Any] else {
@@ -748,7 +835,10 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 body.append("\r\n".data(using: .utf8)!)
                 
                 body.append(boundaryText.data(using: .utf8)!)
-                body.append("Content-Disposition: form-data; filename=\"\(uploadname)\"\r\n".data(using: .utf8)!)
+                // a quote or a line break would end the header field early (browsers send them as %22, %0D, %0A).
+                // pCloud keeps those as they are, so such a file is renamed to its real name after the upload
+                let headerName = uploadname.replacingOccurrences(of: "\"", with: "%22").replacingOccurrences(of: "\r", with: "%0D").replacingOccurrences(of: "\n", with: "%0A")
+                body.append("Content-Disposition: form-data; filename=\"\(headerName)\"\r\n".data(using: .utf8)!)
                 body.append("Content-Length: \(fileSize)\r\n\r\n".data(using: .utf8)!)
                 //file body is here
                 footer.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
@@ -805,11 +895,16 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 }
                 guard let result = object["result"] as? Int, result == 0 else {
                     print(object)
+                    try await failIfTokenInvalid(object["result"] as? Int)
                     throw RetryError.Retry
                 }
-                guard let metadatas = object["metadata"] as? [[String: Any]], let metadata = metadatas.first else {
+                guard let metadatas = object["metadata"] as? [[String: Any]], var metadata = metadatas.first else {
                     print(object)
                     throw RetryError.Retry
+                }
+                if headerName != uploadname, let fileid = metadata["fileid"] as? Int,
+                   let renamed = await renamefile(fileId: fileid, toName: uploadname) {
+                    metadata = renamed
                 }
                 guard let newid = metadata["id"] as? String else {
                     print(object)

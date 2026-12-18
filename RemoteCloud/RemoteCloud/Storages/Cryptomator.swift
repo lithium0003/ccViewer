@@ -415,16 +415,37 @@ public class Cryptomator: ChildStorage {
         return s1 && s2 && s3
     }
     
+    // One listing operation (listChildren) walks the same base folders many times
+    // (DATA_DIR_NAME, the 2 letter folders, the hash folders...).
+    // Within one operation each base folder is reloaded only once; outside of it, always reloaded.
+    actor ListSession {
+        private var tasks: [String: Task<Void, Never>] = [:]
+
+        func reload(_ id: String, _ body: @escaping @Sendable () async -> Void) async {
+            if let task = tasks[id] {
+                // already reloaded, or being reloaded by another child task
+                await task.value
+                return
+            }
+            let task = Task { await body() }
+            tasks[id] = task
+            await task.value
+        }
+    }
+    @TaskLocal static var listSession: ListSession?
+
     func findParentStorage(baseId: String = "") async -> [RemoteDataDTO] {
         let fixId = baseId == "" ? baseRootFileId: baseId
-        let cached = await CloudFactory.shared.data.listData(storage: baseRootStorage, parentID: fixId)
-        if cached.isEmpty {
-            await CloudFactory.shared.storageList.get(baseRootStorage)?.list(fileId: fixId)
-            return await CloudFactory.shared.data.listData(storage: baseRootStorage, parentID: fixId)
+        let storage = baseRootStorage
+        if let session = Cryptomator.listSession {
+            await session.reload(fixId) {
+                await CloudFactory.shared.storageList.get(storage)?.list(fileId: fixId)
+            }
         }
         else {
-            return cached
+            await CloudFactory.shared.storageList.get(storage)?.list(fileId: fixId)
         }
+        return await CloudFactory.shared.data.listData(storage: storage, parentID: fixId)
     }
 
     func findParentStorage(path: ArraySlice<String>, baseId: String = "", expand: Bool = true) async -> [RemoteDataDTO] {
@@ -497,7 +518,7 @@ public class Cryptomator: ChildStorage {
         let _ = await setKeyChain(key: "\(storageName ?? "")_masterKey", value: jsonStr)
         
         // generate temp file for upload
-        let tempTarget = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID.init().uuidString)
+        let tempTarget = URL(filePath: NSTemporaryDirectory()).appendingPathComponent(UUID.init().uuidString)
 
         try? jsonStr.write(to: tempTarget, atomically: true, encoding: .utf8)
         
@@ -510,7 +531,7 @@ public class Cryptomator: ChildStorage {
         let _ = await setKeyChain(key: "\(storageName ?? "")_vault", value: jwt)
 
         // generate temp file for upload
-        let tempTarget = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID.init().uuidString)
+        let tempTarget = URL(filePath: NSTemporaryDirectory()).appendingPathComponent(UUID.init().uuidString)
 
         try? jwt.write(to: tempTarget, atomically: true, encoding: .utf8)
         
@@ -740,12 +761,16 @@ public class Cryptomator: ChildStorage {
         os_log("%{public}@", log: log, type: .debug, "ListChildren(cryptomator:\(storageName ?? "")) \(fileId)")
         await recoverBaseRootIfNeeded()
 
-        if fileId == "" {
-            await subListChildren(dirId: "", fileId: fileId, path: path)
-        } else {
-            let array = fileId.components(separatedBy: "/")
-            let dirId = array.last!
-            await subListChildren(dirId: dirId, fileId: fileId, path: path)
+        // reload each base folder once in this listing, then use the cache
+        // (only for listing: write operations must see the folders they have just made)
+        await Cryptomator.$listSession.withValue(ListSession()) {
+            if fileId == "" {
+                await subListChildren(dirId: "", fileId: fileId, path: path)
+            } else {
+                let array = fileId.components(separatedBy: "/")
+                let dirId = array.last!
+                await subListChildren(dirId: dirId, fileId: fileId, path: path)
+            }
         }
     }
     
@@ -937,13 +962,16 @@ public class Cryptomator: ChildStorage {
         let items = await findParentStorage(path: [DATA_DIR_NAME, String(parentIdHash.prefix(2)), String(parentIdHash.suffix(30))])
         guard let item = items.first(where: { $0.name == deflateId }), let itemId = item.id else { return false }
         
-        guard await bs.delete(fileId: itemId) else { return false }
-        
-        if array.count == 3, let newDirId = array.last {
-            guard let newIdHash = resolveDirectory(dirId: newDirId) else { return false }
-            guard let dirItem = await findParentStorage(path: [DATA_DIR_NAME, String(newIdHash.prefix(2)), String(newIdHash.suffix(30))], expand: false).first, let dirItemId = dirItem.id else { return false }
-            guard await bs.delete(fileId: dirItemId) else { return false }
+        if array.count == 3, let folderDirId = array.last {
+            // a folder: delete its contents first, subfolders included (deepest first), then its entry.
+            // When a part fails the entry stays, so deleting it again finishes the rest.
+            let done = await Cryptomator.$listSession.withValue(ListSession()) {
+                await deleteCiphertextDirectory(dirId: folderDirId, visited: [], bs: bs)
+            }
+            guard done else { return false }
         }
+        
+        guard await bs.delete(fileId: itemId) else { return false }
         
         let viewContext = CloudFactory.shared.data.backgroundContext
         let storage = storageName ?? ""
@@ -963,6 +991,50 @@ public class Cryptomator: ChildStorage {
             try? viewContext.save()
         }
         
+        return true
+    }
+    
+    // Delete the ciphertext directory of a folder, after those of all its subfolders (deepest first),
+    // as the official apps do: each folder's contents live in their own directory (d/XX/YYYY...),
+    // so deleting only the top one would leave the data of nested folders in the vault, unreachable.
+    // Returns false when a part could not be deleted; the caller then keeps the folder entry.
+    private func deleteCiphertextDirectory(dirId: String, visited: Set<String>, bs: RemoteStorageBase) async -> Bool {
+        // a folder referring back to one of its parents: stop instead of looping
+        guard !visited.contains(dirId) else { return false }
+        let visited = visited.union([dirId])
+        guard let dirIdHash = resolveDirectory(dirId: dirId) else { return false }
+        let dirPath = [DATA_DIR_NAME, String(dirIdHash.prefix(2)), String(dirIdHash.suffix(30))]
+        guard let dirItem = await findParentStorage(path: ArraySlice(dirPath), expand: false).first, let dirItemId = dirItem.id else {
+            // nothing there: already deleted
+            return true
+        }
+
+        for item in await findParentStorage(path: ArraySlice(dirPath)) {
+            // a subfolder is a folder "<name>.c9r" (or a long name "<hash>.c9s") holding dir.c9r;
+            // files (and long-named files holding contents.c9r) go away with this directory
+            guard item.folder, let name = item.name, name.hasSuffix(normal_ext) || name.hasSuffix(shortened_ext) else { continue }
+            let subitems = await findParentStorage(path: ArraySlice(dirPath + [name]))
+            guard let dirFile = subitems.first(where: { $0.name == "dir.c9r" }), let dirFileId = dirFile.id else { continue }
+            guard let data = try? await bs.read(fileId: dirFileId), let subDirId = String(bytes: data, encoding: .utf8) else { return false }
+            guard await deleteCiphertextDirectory(dirId: subDirId, visited: visited, bs: bs) else { return false }
+        }
+        return await bs.delete(fileId: dirItemId)
+    }
+    
+    // Replace the name.c9s of a long-name folder. The new one is uploaded first and the old one deleted after,
+    // so the folder is never left without its name. Storages that overwrite a file of the same name give it
+    // the same id (kept); others (Google Drive) keep both files, and the old one could be read instead.
+    private func replaceNameFile(folderId: String, encFilename: String, bs: RemoteStorageBase) async -> Bool {
+        await bs.list(fileId: folderId)
+        let oldIds = await CloudFactory.shared.data.listData(storage: baseRootStorage, parentID: folderId)
+            .filter { $0.name == "name.c9s" }
+            .compactMap(\.id)
+        let target = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        do { try encFilename.write(to: target, atomically: true, encoding: .utf8) } catch { return false }
+        guard let newId = try? await bs.upload(parentId: folderId, uploadname: "name.c9s", target: target) else { return false }
+        for oldId in oldIds where oldId != newId {
+            guard await bs.delete(fileId: oldId) else { return false }
+        }
         return true
     }
     
@@ -1029,12 +1101,7 @@ public class Cryptomator: ChildStorage {
                     retId = "\(parentDirId)/\(deflatedName)"
                 }
             } else {
-                if let nameItem = await findParentStorage(path: [DATA_DIR_NAME, String(parentIdHash.prefix(2)), String(parentIdHash.suffix(30)), deflateId, "name.c9s"], expand: false).first, let nameItemId = nameItem.id {
-                    guard await bs.delete(fileId: nameItemId) else { return nil }
-                }
-                let target2 = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
-                do { try encFilename.write(to: target2, atomically: true, encoding: .utf8) } catch { return nil }
-                guard (try? await bs.upload(parentId: currentBaseItemId, uploadname: "name.c9s", target: target2)) != nil else { return nil }
+                guard await replaceNameFile(folderId: currentBaseItemId, encFilename: encFilename, bs: bs) else { return nil }
                 guard await bs.rename(fileId: currentBaseItemId, newname: deflatedName) != nil else { return nil }
                 retId = array.count == 3 ? "\(parentDirId)/\(deflatedName)/\(array[2])" : "\(parentDirId)/\(deflatedName)"
             }
@@ -1044,10 +1111,13 @@ public class Cryptomator: ChildStorage {
                 retId = array.count == 3 ? "\(parentDirId)/\(encFilename)/\(array[2])" : "\(parentDirId)/\(encFilename)"
             } else {
                 if c.folder {
-                    if let nameItem = await findParentStorage(path: [DATA_DIR_NAME, String(parentIdHash.prefix(2)), String(parentIdHash.suffix(30)), deflateId, "name.c9s"], expand: false).first, let nameItemId = nameItem.id {
-                        guard await bs.delete(fileId: nameItemId) else { return nil }
-                    }
+                    let nameItem = await findParentStorage(path: [DATA_DIR_NAME, String(parentIdHash.prefix(2)), String(parentIdHash.suffix(30)), deflateId, "name.c9s"], expand: false).first
+                    // rename first: a "<hash>.c9s" folder without its name.c9s could not be listed
                     guard await bs.rename(fileId: currentBaseItemId, newname: encFilename) != nil else { return nil }
+                    if let nameItemId = nameItem?.id {
+                        // not read in a "<name>.c9r" folder: if it cannot be deleted it is only left over
+                        _ = await bs.delete(fileId: nameItemId)
+                    }
                     retId = "\(parentDirId)/\(encFilename)/\(array[2])"
                 } else {
                     if let nameItem = await findParentStorage(path: [DATA_DIR_NAME, String(parentIdHash.prefix(2)), String(parentIdHash.suffix(30)), deflateId, "name.c9s"], expand: false).first, let nameItemId = nameItem.id {
@@ -1057,6 +1127,8 @@ public class Cryptomator: ChildStorage {
                     guard let renameId = await bs.rename(fileId: contentItemId, newname: encFilename) else { return nil }
                     await bs.list(fileId: currentBaseItemId)
                     guard await bs.move(fileId: renameId, fromParent: currentBaseItemId, toParent: parentBaseitemId) != nil else { return nil }
+                    // the "<hash>.c9s" folder is empty now; if it cannot be deleted it is only left over (not listed)
+                    _ = await bs.delete(fileId: currentBaseItemId)
                     retId = "\(parentDirId)/\(encFilename)"
                 }
             }
@@ -1206,12 +1278,12 @@ public class Cryptomator: ChildStorage {
         
         let newid: String
         if encFilename.count > shorteningThreshold {
-            let target2 = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
-            do { try encFilename.write(to: target2, atomically: true, encoding: .utf8) } catch { return nil }
+            // a long name stays long (the encrypted length depends only on the name): the moved item is a
+            // "<hash>.c9s" folder whose name.c9s holds the name encrypted for the old folder
             guard let deflatedName = deflate(longFileName: encFilename) else { return nil }
             guard let newRenamedId = await bs.rename(fileId: newBaseId, newname: deflatedName) else { return nil }
             await bs.list(fileId: toItemId)
-            guard (try? await bs.upload(parentId: newRenamedId, uploadname: "name.c9s", target: target2)) != nil else { return nil }
+            guard await replaceNameFile(folderId: newRenamedId, encFilename: encFilename, bs: bs) else { return nil }
             newid = array.count == 3 ? "\(toParentDirId)/\(deflatedName)/\(array[2])" : "\(toParentDirId)/\(deflatedName)"
         } else {
             guard await bs.rename(fileId: newBaseId, newname: encFilename) != nil else { return nil }
@@ -1296,7 +1368,8 @@ public class Cryptomator: ChildStorage {
             guard (try? await bs.upload(parentId: dirItemId, uploadname: "name.c9s", target: target2)) != nil else { return nil }
             
             guard let newContentId = try? await bs.upload(parentId: dirItemId, uploadname: "contents.c9r", target: crypttarget, progress: progress) else { return nil }
-            targetDeflatedName = encFilename
+            // the item is the shortened folder "<hash>.c9s", as the listing names it
+            targetDeflatedName = deflatedName
             uploadedContentId = newContentId
         } else {
             guard let item = await findParentStorage(path: [DATA_DIR_NAME, String(parentDirIdHash.prefix(2)), String(parentDirIdHash.suffix(30))], expand: false).first, let itemId = item.id else { return nil }
@@ -1365,7 +1438,7 @@ public class Cryptomator: ChildStorage {
         var chunkNo: UInt64 = 0
         var len = 0
         repeat {
-            len = input.read(&buffer, maxLength: buffer.count)
+            len = input.readFully(&buffer, maxLength: buffer.count)
             if len < 0 {
                 print(input.streamError ?? "")
                 return nil
@@ -1659,7 +1732,8 @@ public class RemoteCryptomatorStream: SlotStream {
             let len = min(size-1, pos.upperBound) - pos.lowerBound + 1
             let slot1 = pos.lowerBound / orgBlocksize
             let pos2 = slot1 * chunksize + headersize
-            var clen = (len / orgBlocksize + 1) * chunksize
+            // the chunks holding the range (rounded up); the last chunk of the file is shorter, cut below
+            var clen = (len + orgBlocksize - 1) / orgBlocksize * chunksize
             guard pos2 >= 0 && pos2 < CryptedLength else {
                 return
             }

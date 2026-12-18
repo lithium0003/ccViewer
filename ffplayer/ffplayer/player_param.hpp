@@ -1,17 +1,11 @@
-//
-//  player_param.h
-//  fftest
-//
-//  Created by rei8 on 2019/10/18.
-//  Copyright © 2019 lithium03. All rights reserved.
-//
+#ifndef player_param_hpp
+#define player_param_hpp
 
-#ifndef player_param_h
-#define player_param_h
+#include <cinttypes>
 
 struct stream_param {
-    char *name;
-    char *paletteStr;
+    const char *name;
+    const char *paletteStr;
     double latency;
     double partial_start;
     double start_skip;
@@ -22,9 +16,9 @@ struct stream_param {
     void *stream;
     void *player;
     int(*read_packet)(void *opaque, unsigned char *buf, int buf_size);
-    long long(*seek)(void *opaque, long long offset, int whence);
+    int64_t(*seek)(void *opaque, int64_t offset, int whence);
     void(*cancel)(void *opaque);
-    void(*draw_pict)(void *opaque, unsigned char **images, int width, int height, int *linesizes, double t);
+    void(*draw_pict)(void *opaque, unsigned char **images, int width, int height, float aspect_ratio, int *linesizes, double t);
     double(*set_duration)(void *opaque, double duration);
     void(*set_soundonly)(void *opaque, int value);
     int(*sound_play)(void *opaque);
@@ -49,7 +43,7 @@ void quitPlayer(struct stream_param * param);
 void setARIBtext(struct stream_param * param, int istext);
 
 void restartPlayer(struct stream_param * param);
-void seekPlayer(struct stream_param * param, long long pos, long long bytepos);
+void seekPlayer(struct stream_param * param, int64_t pos, int64_t bytepos);
 void seekPlayerChapter(struct stream_param * param, int inc);
 void cycleChancelPlayer(struct stream_param * param, int type);
 void setPlaybackRate(struct stream_param * param, double rate);
@@ -62,14 +56,12 @@ int waitParseThread(struct stream_param * param);
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
-    
-#define VIDEO_PICTURE_QUEUE_SIZE 50
 
-#define MAX_AUDIOQ_SIZE (512)
-#define MAX_VIDEOQ_SIZE (512)
+#define VIDEO_PICTURE_QUEUE_SIZE 10
+
+#define MAX_AUDIOQ_SIZE (64)
+#define MAX_VIDEOQ_SIZE (64)
 
 #define AV_SYNC_THRESHOLD 0.01
-#define AV_NOSYNC_THRESHOLD 9.0
-#define AV_SYNC_FRAMEDUP_THRESHOLD 0.1
 
-#endif /* player_param_h */
+#endif /* player_param_hpp */

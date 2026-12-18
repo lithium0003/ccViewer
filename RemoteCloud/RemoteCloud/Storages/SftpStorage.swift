@@ -147,6 +147,13 @@ actor SftpConnection {
         throw SSHError.sftpError(sftpErrorCode)
     }
     
+    /// The server refused the password or the key at the last connect. Not set by a server that cannot be reached.
+    private(set) var authRejected = false
+    
+    func clearAuthRejected() {
+        authRejected = false
+    }
+    
     func setConnectionInfo(_ info: SSHConfig) {
         connectionInfo = info
     }
@@ -179,6 +186,22 @@ actor SftpConnection {
         return Array(UnsafeBufferPointer(start: hash, count: hlen))
     }
     
+    private var connectTask: Task<Void, Error>?
+    
+    /// Connect if not connected. connect() suspends (Task.yield, host key prompt), so without this a second call
+    /// coming in meanwhile would see isConnected == false and free the session that is still being set up.
+    func ensureConnected() async throws {
+        if let task = connectTask {
+            try await task.value
+            return
+        }
+        if isConnected { return }
+        let task = Task { try await self.connect() }
+        connectTask = task
+        defer { connectTask = nil }
+        try await task.value
+    }
+    
     func connect() async throws {
         disconnect()
         currentSessionId += 1
@@ -191,6 +214,9 @@ actor SftpConnection {
             _ = ssh_options_set(sshSession, SSH_OPTIONS_HOST, hostPtr)
         }
         ssh_options_set(sshSession, SSH_OPTIONS_PORT, &connectionInfo.port)
+        // give up on an unreachable server instead of waiting for the system TCP timeout
+        var timeout: Int = 10
+        ssh_options_set(sshSession, SSH_OPTIONS_TIMEOUT, &timeout)
         connectionInfo.username.withCString { userPtr in
             _ = ssh_options_set(sshSession, SSH_OPTIONS_USER, userPtr)
         }
@@ -243,6 +269,7 @@ actor SftpConnection {
             if importRc != SSH_OK {
                 let e = String(cString: ssh_get_error(UnsafeMutableRawPointer(sshSession)))
                 disconnect()
+                authRejected = true
                 throw SSHError.authError("Importing private key failed: \(e)")
             }
             defer { if let k = privkey { ssh_key_free(k) } }
@@ -255,9 +282,11 @@ actor SftpConnection {
             if rc != SSH_AUTH_SUCCESS.rawValue {
                 let e = String(cString: ssh_get_error(UnsafeMutableRawPointer(sshSession)))
                 disconnect()
+                authRejected = true
                 throw SSHError.authError("Failed to authenticate with public key: \(e)")
             }
             print("Public Key Authentication Success.")
+            authRejected = false
         }
         else {
             print("Trying Password Authentication...")
@@ -270,9 +299,11 @@ actor SftpConnection {
             if rc != SSH_AUTH_SUCCESS.rawValue {
                 let e = String(cString: ssh_get_error(UnsafeMutableRawPointer(sshSession)))
                 disconnect()
+                authRejected = true
                 throw SSHError.authError("Failed to authenticate with password: \(e)")
             }
             print("Password Authentication Success.")
+            authRejected = false
         }
         
         sftpSession = sftp_new(sshSession)
@@ -305,7 +336,7 @@ actor SftpConnection {
     }
     
     func listDirectory(path: String) async throws -> [SftpFileStat] {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else {
             throw SSHError.memoryError
         }
@@ -317,8 +348,6 @@ actor SftpConnection {
             disconnect()
             throw SSHError.sftpError(sftpError)
         }
-        defer { sftp_closedir(dir) }
-        
         var results: [SftpFileStat] = []
         
         while let attr = sftp_readdir(sftp, dir) {
@@ -344,8 +373,11 @@ actor SftpConnection {
             results.append(stat)
         }
         
-        if sftp_dir_eof(dir) == 0 {
-            let sftpError = sftp_get_error(sftp)
+        let eof = sftp_dir_eof(dir) != 0
+        let sftpError = sftp_get_error(sftp)
+        // close the directory while its sftp session is still alive: disconnect() frees the session
+        sftp_closedir(dir)
+        if !eof {
             disconnect()
             throw SSHError.sftpError(sftpError)
         }
@@ -354,7 +386,7 @@ actor SftpConnection {
     }
     
     func mkdir(path: String) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         let rc = resolve(path).withCString { sftp_mkdir(sftp, $0, mode_t(0o755)) }
@@ -364,7 +396,7 @@ actor SftpConnection {
     }
     
     func delete(path: String) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         let targetPath = resolve(path)
@@ -388,6 +420,9 @@ actor SftpConnection {
                 try await delete(path: childPath)
             }
             
+            // the recursive calls may have reconnected: the session taken above can be freed by now
+            try await ensureConnected()
+            guard let sftp = sftpSession else { throw SSHError.memoryError }
             let rmdirRc = targetPath.withCString { sftp_rmdir(sftp, $0) }
             if rmdirRc != SSH_OK {
                 try handleSftpErrorAndThrow(sftp_get_error(sftp))
@@ -398,7 +433,7 @@ actor SftpConnection {
     }
     
     func rename(oldPath: String, newPath: String) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         let rc = resolve(oldPath).withCString { oldPtr in
@@ -412,7 +447,7 @@ actor SftpConnection {
     }
     
     func setModificationTime(path: String, date: Date) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         var attr = sftp_attributes_struct()
@@ -428,7 +463,7 @@ actor SftpConnection {
     }
     
     func openFile(path: String) async throws -> SftpFileHandle {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         
         guard let file = resolve(path).withCString({ sftp_open(sftp, $0, O_RDONLY, 0) }) else {
@@ -521,7 +556,7 @@ actor SftpConnection {
     }
     
     func writeFile(path: String, target: URL, progress: ((Int64, Int64) async throws -> Void)? = nil) async throws {
-        if !isConnected { try await connect() }
+        try await ensureConnected()
         guard let sftp = sftpSession else { throw SSHError.memoryError }
         max_write_length = sftp_limits(sftp).pointee.max_write_length
         
@@ -624,6 +659,32 @@ extension SftpConnection {
         return (privateKeyStr, publicKeyOpenSSH)
     }
     
+    /// The public key of a private key, as a line for authorized_keys.
+    /// A key protected by a passphrase needs that passphrase.
+    static func publicKeyOpenSSH(privateKey: String, passphrase: String) throws -> String {
+        var key: ssh_key?
+        let importRc = privateKey.withCString { keyPtr in
+            passphrase.isEmpty
+                ? ssh_pki_import_privkey_base64(keyPtr, nil, nil, nil, &key)
+                : passphrase.withCString { ssh_pki_import_privkey_base64(keyPtr, $0, nil, nil, &key) }
+        }
+        guard importRc == SSH_OK, let key else {
+            throw SSHError.keyError("Could not read the private key. Check the passphrase.")
+        }
+        defer { ssh_key_free(key) }
+        
+        var pubKeyChar: UnsafeMutablePointer<CChar>?
+        guard ssh_pki_export_pubkey_base64(key, &pubKeyChar) == SSH_OK, let pubKeyChar else {
+            throw SSHError.keyError("Failed to export public key")
+        }
+        defer { ssh_string_free_char(pubKeyChar) }
+        // "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256"...
+        guard let typeChar = ssh_key_type_to_char(ssh_key_type(key)) else {
+            throw SSHError.keyError("Unknown key type")
+        }
+        return "\(String(cString: typeChar)) \(String(cString: pubKeyChar)) CryptCloudViewer"
+    }
+    
     private func resolve(_ path: String) -> String {
         let root = connectionInfo.rootPath
         
@@ -651,6 +712,10 @@ struct SftpLoginView: View {
     let authContinuation: CheckedContinuation<Bool, Never>
     let callback: (SSHConfig, @escaping (String) async -> Bool) async -> String?
     let onDismiss: () -> Void
+    /// Signing in again to a registered storage: the server is the one of this config and cannot be changed,
+    /// only the password or the key is entered anew
+    var preset: SSHConfig? = nil
+    @State private var presetApplied = false
     @State private var ok = false
     @State private var errorMessage = ""
     @State private var isErrorAlertPresent = false
@@ -706,6 +771,7 @@ struct SftpLoginView: View {
                             .disableAutocorrection(true)
                     }
                 }
+                .disabled(preset != nil)
 
                 Picker("Authentication", selection: $authMethod) {
                     ForEach(AuthMethod.allCases, id: \.self) { method in
@@ -757,6 +823,15 @@ struct SftpLoginView: View {
                         }
                         
                         SecureField("Passphrase (Optional)", text: $passphrase)
+                        
+                        // the public key of the loaded key, e.g. after it was lost from authorized_keys
+                        if !privateKeyString.isEmpty {
+                            Button {
+                                copyPublicKey()
+                            } label: {
+                                Label("Copy Public Key", systemImage: "doc.on.doc")
+                            }
+                        }
                     }
                     
                     Section {
@@ -838,6 +913,20 @@ struct SftpLoginView: View {
                     .shadow(radius: 10)
             }
         }
+        .onAppear {
+            guard let preset, !presetApplied else { return }
+            presetApplied = true
+            hostname = preset.hostname
+            port = "\(preset.port)"
+            username = preset.username
+            rootPath = preset.rootPath
+            // the saved key stays loaded (the server may just have lost it); a password is typed again
+            if !preset.privateKeyString.isEmpty {
+                authMethod = .publicKey
+                privateKeyString = preset.privateKeyString
+                passphrase = preset.passphrase
+            }
+        }
         .onDisappear {
             if ok { return }
             hostKeyContinuation?.resume(returning: false)
@@ -903,6 +992,17 @@ struct SftpLoginView: View {
             
             UIPasteboard.general.string = keys.publicKeyOpenSSH
             
+            isPublicKeyCopiedAlertPresent = true
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    private func copyPublicKey() {
+        do {
+            let publicKey = try SftpConnection.publicKeyOpenSSH(privateKey: privateKeyString, passphrase: passphrase)
+            publicKeyString = publicKey
+            UIPasteboard.general.string = publicKey
             isPublicKeyCopiedAlertPresent = true
         } catch {
             showError(error.localizedDescription)
@@ -1057,24 +1157,12 @@ public class SftpStorage: NetworkStorage {
                 rootPath: await getRootPath(),
             )
         }
-        guard let sshconfig else {
+        // no connecting here: this runs before every call, and connecting all the pool one by one
+        // stalls each call while the server cannot be reached. Each call connects the one connection it uses.
+        guard let sshconfig, !sshconfig.hostname.isEmpty else {
             return false
         }
-        var isAnyConnected = false
-        for conn in connections {
-            if await !conn.isConnected {
-                await conn.setConnectionInfo(sshconfig)
-                do {
-                    try await conn.connect()
-                    isAnyConnected = true
-                } catch {
-                    print("Connection pool connect error: \(error)")
-                }
-            } else {
-                isAnyConnected = true
-            }
-        }
-        return isAnyConnected
+        return true
     }
     
     public override func logout() async {
@@ -1116,6 +1204,89 @@ public class SftpStorage: NetworkStorage {
             }
         }
         return authRet
+    }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        for conn in connections {
+            if await conn.authRejected {
+                return true
+            }
+        }
+        return false
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        // loads the saved config
+        guard await checkToken(), let current = sshconfig else {
+            return .failed("This storage has no saved server.")
+        }
+        var preset = current
+        preset.password = ""
+        let ok = await withCheckedContinuation { authContinuation in
+            Task {
+                let presentRet = await withCheckedContinuation { continuation in
+                    callback(SftpLoginView(authContinuation: authContinuation, callback: reauthCallback, onDismiss: {
+                        authContinuation.resume(returning: false)
+                    }, preset: preset), continuation)
+                }
+                guard presentRet else {
+                    authContinuation.resume(returning: false)
+                    return
+                }
+            }
+        }
+        // a refused password or key is shown in the form, where the user tries again or leaves
+        return ok ? .success : .cancelled
+    }
+    
+    /// Tries the new password or key on a connection of its own. The saved config and the connections
+    /// in use are replaced only when it works.
+    func reauthCallback(config: SSHConfig, handler: @escaping (String) async -> Bool) async -> String? {
+        guard let current = sshconfig else {
+            return "This storage has no saved server."
+        }
+        // the same server, user and root as before: the ids of the cached items are paths below that root
+        var config = config
+        config.hostname = current.hostname
+        config.port = current.port
+        config.username = current.username
+        config.rootPath = current.rootPath
+        
+        let trial = SftpConnection()
+        await trial.setConnectionInfo(config)
+        await trial.setOnHostKeyVerification { message in
+            return await handler(message)
+        }
+        do {
+            try await trial.connect()
+        }
+        catch {
+            print(error)
+            return error.localizedDescription
+        }
+        await trial.disconnect()
+        
+        sshconfig = config
+        cache_password = config.password
+        cache_privatekey = config.privateKeyString
+        cache_passphrase = config.passphrase
+        let name = storageName ?? ""
+        let _ = await setKeyChain(key: "\(name)_password", value: config.password)
+        let _ = await setKeyChain(key: "\(name)_privatekey", value: config.privateKeyString)
+        let _ = await setKeyChain(key: "\(name)_passphrase", value: config.passphrase)
+        // every connection connects anew, with the new config
+        for conn in connections {
+            await conn.disconnect()
+            await conn.setConnectionInfo(config)
+            await conn.clearAuthRejected()
+        }
+        return nil
     }
     
     func authCallback(config: SSHConfig, handler: @escaping (String) async -> Bool) async -> String? {
@@ -1203,6 +1374,17 @@ public class SftpStorage: NetworkStorage {
                     }
                 } catch {
                     print("Failed to list directory: \(error.localizedDescription)")
+                    // a connection that went stale (e.g. in the background) fails once and is disconnected:
+                    // try again, which connects anew. Errors that would only repeat are not retried.
+                    switch error {
+                    case SSHError.connectError, SSHError.authError, SSHError.keyError:
+                        break
+                    case SSHError.sftpError(let code) where code == 2 || code == 3:
+                        // SSH_FX_NO_SUCH_FILE, SSH_FX_PERMISSION_DENIED
+                        break
+                    default:
+                        throw RetryError.Retry
+                    }
                 }
             })
         }
@@ -1504,19 +1686,43 @@ public class RemoteSftpStream: SlotStream {
     
     actor Handle {
         let connection: SftpConnection
-        let handle: SftpFileHandle
+        let path: String
+        var handle: SftpFileHandle?
+        var closed = false
         
-        init(connection: SftpConnection, path: String) async throws {
+        init(connection: SftpConnection, path: String) async {
             self.connection = connection
-            self.handle = try await connection.openFile(path: path)
+            self.path = path
+            self.handle = try? await connection.openFile(path: path)
         }
         
         func read(offset: UInt64, length: Int) async throws -> Data {
-            try await connection.readFileChunk(file: handle, offset: offset, length: length)
+            if let handle {
+                do {
+                    return try await connection.readFileChunk(file: handle, offset: offset, length: length)
+                }
+                catch {
+                    // after a reconnect the handle belongs to the old session: open the file again once
+                    await connection.closeFile(handle)
+                    self.handle = nil
+                }
+            }
+            guard !closed else { throw SSHError.readError }
+            let newHandle = try await connection.openFile(path: path)
+            if closed {
+                await connection.closeFile(newHandle)
+                throw SSHError.readError
+            }
+            handle = newHandle
+            return try await connection.readFileChunk(file: newHandle, offset: offset, length: length)
         }
         
         func close() async {
-            await connection.closeFile(handle)
+            closed = true
+            if let handle {
+                await connection.closeFile(handle)
+            }
+            handle = nil
         }
     }
     var handles: [Handle] = []
@@ -1525,9 +1731,8 @@ public class RemoteSftpStream: SlotStream {
     init(remote: SftpRemoteItem) async {
         self.remote = remote
         for _ in 0..<4 {
-            if let h = try? await Handle(connection: remote.remoteStorage.getConnection(), path: remote.id) {
-                handles.append(h)
-            }
+            // kept even if the open failed: read() opens the file again
+            await handles.append(Handle(connection: remote.remoteStorage.getConnection(), path: remote.id))
         }
         await super.init(size: remote.size)
     }

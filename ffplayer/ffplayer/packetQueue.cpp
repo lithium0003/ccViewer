@@ -1,11 +1,3 @@
-//
-//  packetQueue.cpp
-//  fftest
-//
-//  Created by rei8 on 2019/10/18.
-//  Copyright © 2019 lithium03. All rights reserved.
-//
-
 #include "packetQueue.hpp"
 #include "player_base.hpp"
 
@@ -78,16 +70,16 @@ int PacketQueue::put(AVPacket *pkt)
 int PacketQueue::get(AVPacket *pkt, int block)
 {
     int ret;
-    
+
     std::unique_lock<std::mutex> lk(mutex);
-    
+
     for (;;) {
-        
+
         if (parent->IsQuit()) {
             ret = -1;
             break;
         }
-        
+
         if(!queue.empty()) {
             av_packet_move_ref(pkt, queue.front());
             av_packet_unref(queue.front());
@@ -145,32 +137,6 @@ void PacketQueue::clear()
 size_t PacketQueue::size()
 {
     return queue.size();
-}
-
-//********************************************************
-
-VideoPicture::~VideoPicture()
-{
-    this->free();
-}
-
-bool VideoPicture::Allocate(int width, int height)
-{
-    free();
-    if (av_image_alloc(bmp.data, bmp.linesize, width, height, AV_PIX_FMT_YUV420P, 16) < 0)
-        return false;
-    this->width = width;
-    this->height = height;
-    allocated = true;
-    return true;
-}
-
-void VideoPicture::free()
-{
-    av_freep(&bmp.data[0]);
-    av_frame_unref(&bmp);
-    allocated = false;
-    height = width = 0;
 }
 
 //**************************************************************************

@@ -17,6 +17,9 @@ import GoogleSignIn
 struct GoogleLoginView: View {
     let authContinuation: CheckedContinuation<Bool, Never>
     let scopes: [String]
+    /// the address of the account to sign in to, offered first
+    var hint: String? = nil
+    var onError: ((Error) -> Void)? = nil
 
     var body: some View {
         Color.clear
@@ -25,11 +28,12 @@ struct GoogleLoginView: View {
                 Task { @MainActor in
                     do {
                         guard let rootViewController = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.rootViewController else { return }
-                        try await GIDSignIn.sharedInstance.signIn(withPresenting: rootViewController, hint: nil, additionalScopes: scopes)
+                        try await GIDSignIn.sharedInstance.signIn(withPresenting: rootViewController, hint: hint, additionalScopes: scopes)
                         authContinuation.resume(returning: true)
                     } catch {
                         // Respond to any authorization errors.
                         print(error)
+                        onError?(error)
                         authContinuation.resume(returning: false)
                     }
                 }
@@ -56,21 +60,82 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
         rootName = "root"
     }
     
+    // GoogleSignIn keeps only one signed-in user for the whole app (currentUser), and signing in replaces it.
+    // Each storage keeps its own GIDGoogleUser in the keychain instead, so storages can use different accounts.
+    var googleUser: GIDGoogleUser?
+    
+    var googleUserKey: String? {
+        storageName.map { "\($0)_googleUser" }
+    }
+    
+    func saveUser(_ user: GIDGoogleUser) async {
+        googleUser = user
+        guard let key = googleUserKey, let data = try? NSKeyedArchiver.archivedData(withRootObject: user, requiringSecureCoding: true) else { return }
+        _ = await setKeyChain(key: key, value: data.base64EncodedString())
+    }
+    
+    /// The user of this storage. With migrate, a storage made before users were kept per storage
+    /// takes the app's signed-in user once (that is the account it has been using).
+    func loadUser(migrate: Bool = true) async -> GIDGoogleUser? {
+        if let googleUser {
+            return googleUser
+        }
+        if let key = googleUserKey, let str = await getKeyChain(key: key), let data = Data(base64Encoded: str),
+           let user = try? NSKeyedUnarchiver.unarchivedObject(ofClass: GIDGoogleUser.self, from: data) {
+            googleUser = user
+            return user
+        }
+        guard migrate else { return nil }
+        let current = await Task { @MainActor () -> GIDGoogleUser? in
+            if let user = GIDSignIn.sharedInstance.currentUser {
+                return user
+            }
+            guard GIDSignIn.sharedInstance.hasPreviousSignIn() else { return nil }
+            return try? await GIDSignIn.sharedInstance.restorePreviousSignIn()
+        }.value
+        guard let current else { return nil }
+        os_log("%{public}@", log: log, type: .info, "take the signed-in user (google:\(storageName ?? ""))")
+        await saveUser(current)
+        return current
+    }
+    
+    /// Before signing in again replaces the app's signed-in user, let storages made before users were kept per storage take it.
+    func migrateOtherStorages() async {
+        for (_, storage) in await CloudFactory.shared.storageList.get() {
+            guard let other = storage as? GoogleDriveStorage, other !== self else { continue }
+            _ = await other.loadUser()
+        }
+    }
+    
     override func isAuthorized() async -> Bool {
-        GIDSignIn.sharedInstance.currentUser != nil
+        await loadUser() != nil
     }
 
     public override func auth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void,  webAuthenticationSession: WebAuthenticationSession, selectItem: @escaping () async -> (String, String)?) async -> Bool {
-        if await checkToken() {
+        // only its own user: a new storage must not take another storage's account without signing in
+        if await loadUser(migrate: false) != nil, await checkToken() {
             return true
         }
-        if await isAuthorized() {
-            return true
+        await migrateOtherStorages()
+        guard let user = await signInInteractive(callback: callback, hint: nil) else {
+            return false
         }
+        await saveUser(user)
+        return true
+    }
+    
+    /// Shows the Google sign-in. Returns the user who signed in, who is not saved to this storage yet.
+    func signInInteractive(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, hint: String?) async -> GIDGoogleUser? {
         let authRet = await withCheckedContinuation { authContinuation in
             Task {
                 let presentRet = await withCheckedContinuation { continuation in
-                    callback(GoogleLoginView(authContinuation: authContinuation, scopes: scope), continuation)
+                    callback(GoogleLoginView(authContinuation: authContinuation, scopes: scope, hint: hint, onError: { error in
+                        // closing the sign-in is a cancel, not an error
+                        let e = error as NSError
+                        if !(e.domain == kGIDSignInErrorDomain && e.code == GIDSignInError.canceled.rawValue) {
+                            self.lastAuthError = e.localizedDescription
+                        }
+                    }), continuation)
                 }
                 guard presentRet else {
                     authContinuation.resume(returning: false)
@@ -78,58 +143,143 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 }
             }
         }
-        return authRet
+        guard authRet else {
+            return nil
+        }
+        return await MainActor.run(body: { GIDSignIn.sharedInstance.currentUser })
+    }
+    
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        if reauthRefused {
+            return true
+        }
+        return await loadUser() == nil
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        lastAuthError = nil
+        let old = await loadUser()
+        // nothing to do while the saved sign-in works. (After a refusal checkToken can still say yes:
+        // GoogleSignIn refreshes only near expiry, and a revoked access token looks valid until then.)
+        if !reauthRefused, old != nil, await checkToken() {
+            return .success
+        }
+        await migrateOtherStorages()
+        guard let user = await signInInteractive(callback: callback, hint: old?.profile?.email) else {
+            if let lastAuthError {
+                return .failed(lastAuthError)
+            }
+            return .cancelled
+        }
+        // the same account as before: the cached items, and the storages made on this one, hold its ids.
+        // The saved user is replaced only now
+        if let oldId = old?.userID, user.userID != oldId {
+            os_log("%{public}@", log: log, type: .error, "sign in again(google:\(storageName ?? "")) another account")
+            await MainActor.run {
+                // forget the other account locally (signOut does not revoke), so no storage takes it over later
+                GIDSignIn.sharedInstance.signOut()
+            }
+            return .differentAccount
+        }
+        await saveUser(user)
+        reauthRefused = false
+        return .success
     }
 
     public override func logout() async {
-        GIDSignIn.sharedInstance.signOut()
+        await migrateOtherStorages()
+        if let user = await loadUser(migrate: false) {
+            // the grant is per Google account: revoking it would sign out every storage of the same account
+            var shared = false
+            for (_, storage) in await CloudFactory.shared.storageList.get() {
+                guard let other = storage as? GoogleDriveStorage, other !== self else { continue }
+                if let otherUser = await other.loadUser(migrate: false), otherUser.userID == user.userID {
+                    shared = true
+                    break
+                }
+            }
+            if !shared {
+                await revokeGoogleToken(user.refreshToken.tokenString)
+            }
+            await MainActor.run {
+                if GIDSignIn.sharedInstance.currentUser?.userID == user.userID {
+                    // forget it locally only (signOut does not revoke), so no storage takes it over later
+                    GIDSignIn.sharedInstance.signOut()
+                }
+            }
+        }
+        googleUser = nil
+        if let key = googleUserKey {
+            _ = await delKeyChain(key: key)
+        }
         await super.logout()
+    }
+    
+    func revokeGoogleToken(_ token: String) async {
+        guard !token.isEmpty, let encoded = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return }
+        var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/revoke")!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = "token=\(encoded)".data(using: .utf8)
+        if let (_, response) = try? await URLSession.shared.data(for: request) {
+            os_log("%{public}@", log: log, type: .info, "revoke(google:\(storageName ?? "")) \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
     }
 
     override func accessToken() async -> String {
-        guard let currentUser = GIDSignIn.sharedInstance.currentUser else {
-            return ""
-        }
-        return currentUser.accessToken.tokenString
+        await loadUser()?.accessToken.tokenString ?? ""
     }
 
     override func getRefreshToken() async -> String {
-        guard let currentUser = GIDSignIn.sharedInstance.currentUser else {
-            return ""
-        }
-        return currentUser.refreshToken.tokenString
+        await loadUser()?.refreshToken.tokenString ?? ""
     }
 
     override func checkToken() async -> Bool {
-        guard let currentUser = GIDSignIn.sharedInstance.currentUser else {
-            let task = Task { @MainActor in
-                guard let rootViewController = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.rootViewController else { return false }
-                do {
-                    try await GIDSignIn.sharedInstance.signIn(withPresenting: rootViewController, hint: nil, additionalScopes: scope)
-                }
-                catch {
-                    print(error)
-                    return false
-                }
-                guard GIDSignIn.sharedInstance.currentUser != nil else {
-                    return false
-                }
-                return true
-            }
-            return await task.value
+        // no interactive sign-in from here: a storage without a user signs in from auth()
+        guard let user = await loadUser() else {
+            return false
         }
+        let before = user.accessToken.tokenString
         do {
-            try await currentUser.refreshTokensIfNeeded()
+            let refreshed = try await user.refreshTokensIfNeeded()
+            if refreshed.accessToken.tokenString != before || refreshed !== user {
+                await saveUser(refreshed)
+            }
             return true
         }
         catch {
             print(error)
+            // invalid_grant: the refresh token is revoked or expired, and only a new sign-in helps
+            let e = error as NSError
+            if e.domain == "org.openid.appauth.oauth_token", e.code == -10 {
+                os_log("%{public}@", log: log, type: .error, "refreshToken(google:\(storageName ?? "")) invalid_grant")
+                reauthRefused = true
+            }
             return false
         }
     }
     
     func listFiles(q: String, pageToken: String, teamDrive: String? = nil) async -> [[String:Any]]? {
-        let action = { [self] () async throws -> [[String:Any]]? in
+        // every page goes through callWithRetry, and one failed page makes the whole list nil:
+        // listChildren would delete the items of the missing pages from a partial list
+        var result: [[String:Any]] = []
+        var pageToken = pageToken
+        repeat {
+            guard let (files, next) = try? await listFilesPage(q: q, pageToken: pageToken, teamDrive: teamDrive) else { return nil }
+            result += files
+            pageToken = next
+        } while pageToken != ""
+        return result
+    }
+
+    func listFilesPage(q: String, pageToken: String, teamDrive: String?) async throws -> ([[String:Any]], String) {
+        try await callWithRetry(action: { [self] in
             os_log("%{public}@", log: log, type: .debug, "listFiles(google:\(storageName ?? ""))")
 
             let fields = "nextPageToken,incompleteSearch,files(id,mimeType,name,trashed,parents,viewedByMeTime,modifiedTime,createdTime,md5Checksum,size)"
@@ -158,43 +308,39 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
                 if let eobj = e as? [String: Any] {
                     if let ecode = eobj["code"] as? Int, ecode == 401 {
                         os_log("%{public}@", log: self.log, type: .debug, "Invalid token (google:\(storageName ?? ""))")
-                        await tokenCache.clear()
+                        // GoogleSignIn refreshes only near expiry, so retrying with the same revoked token cannot succeed
+                        self.reauthRefused = true
+                        throw RetryError.Failed
                     }
                 }
                 print(e)
                 throw RetryError.Retry
             }
-            let nextPageToken = json["nextPageToken"] as? String ?? ""
-            if nextPageToken != "" {
-                let files = await listFiles(q: q, pageToken: nextPageToken, teamDrive: teamDrive)
-                if var files = files {
-                    if let newfiles = json["files"] as? [[String: Any]] {
-                        files += newfiles
-                    }
-                    return files
-                }
+            guard let files = json["files"] as? [[String: Any]] else {
+                throw RetryError.Retry
             }
-            return json["files"] as? [[String: Any]]
-        }
-        do {
-            if pageToken != "" {
-                return try await action()
-            }
-            else {
-                return try await callWithRetry(action: action)
-            }
-        }
-        catch {
-            return nil
-        }
+            return (files, json["nextPageToken"] as? String ?? "")
+        })
     }
 
     func listTeamdrives(q: String, pageToken: String) async -> [[String:Any]]? {
+        // one page at a time: the semaphore is held only while a page is fetched, and one failed page makes the whole list nil
+        var result: [[String:Any]] = []
+        var pageToken = pageToken
+        repeat {
+            guard let (drives, next) = try? await listTeamdrivesPage(q: q, pageToken: pageToken) else { return nil }
+            result += drives
+            pageToken = next
+        } while pageToken != ""
+        return result
+    }
+
+    func listTeamdrivesPage(q: String, pageToken: String) async throws -> ([[String:Any]], String) {
         do {
             return try await callWithRetry(action: { [self] in
                 os_log("%{public}@", log: log, type: .debug, "listTeamdrives(google:\(storageName ?? ""))")
 
-                var request: URLRequest = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/drives?q=\(q)&pageToken=\(pageToken)")!)
+                var request: URLRequest = URLRequest(url: URL(string: "https://www.googleapis.com/drive/v3/drives?pageSize=100&q=\(q)&pageToken=\(pageToken)")!)
                 request.httpMethod = "GET"
                 request.setValue("Bearer \(await accessToken())", forHTTPHeaderField: "Authorization")
                 request.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
@@ -211,27 +357,19 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
                     if let eobj = e as? [String: Any] {
                         if let ecode = eobj["code"] as? Int, ecode == 401 {
                             os_log("%{public}@", log: self.log, type: .debug, "Invalid token (google:\(storageName ?? ""))")
-                            await tokenCache.clear()
+                            // GoogleSignIn refreshes only near expiry, so retrying with the same revoked token cannot succeed
+                        self.reauthRefused = true
+                            throw RetryError.Failed
                         }
                     }
                     print(e)
                     throw RetryError.Retry
                 }
-                let nextPageToken = json["nextPageToken"] as? String ?? ""
-                if nextPageToken != "" {
-                    let files = await listTeamdrives(q: q, pageToken: nextPageToken)
-                    if var files = files {
-                        if let newfiles = json["drives"] as? [[String: Any]] {
-                            files += newfiles
-                        }
-                        return files
-                    }
+                guard let drives = json["drives"] as? [[String: Any]] else {
+                    throw RetryError.Retry
                 }
-                return json["drives"] as? [[String: Any]]
+                return (drives, json["nextPageToken"] as? String ?? "")
             })
-        }
-        catch {
-            return nil
         }
     }
 

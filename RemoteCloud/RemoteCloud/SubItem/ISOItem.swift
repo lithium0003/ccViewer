@@ -46,21 +46,21 @@ public class ISORemoteItem: RemoteSubItem {
         let stream = await item.open()
         guard let PVD = try? await stream.read(position: 0x8000, length: 2048),
               PVD.count == 2048 else {
-            return nil
+            return item
         }
         
         let pvdStart = PVD.startIndex
         
         guard PVD[pvdStart] == 0x01 else {
             print("Error: Not a Primary Volume Descriptor")
-            return nil
+            return item
         }
         
         let signatureData = PVD[(pvdStart + 1)...(pvdStart + 5)]
         guard let signature = String(data: signatureData, encoding: .ascii),
               signature == "CD001" else {
             print("Error: Invalid ISO 9660 signature")
-            return nil
+            return item
         }
         
         let rootLBN = PVD[(pvdStart + 158)..<(pvdStart + 162)].withUnsafeBytes { $0.load(as: UInt32.self) }

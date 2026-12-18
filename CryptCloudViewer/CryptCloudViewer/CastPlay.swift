@@ -9,6 +9,7 @@ import Foundation
 import RemoteCloud
 import ffconverter
 import GoogleCast
+import SwiftUI
 internal import UniformTypeIdentifiers
 
 class CastConverter: NSObject, GCKRemoteMediaClientListener {
@@ -28,22 +29,25 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
         var orgItems: [(String, String)] = []
         var itemMap: [Int: RemoteItem] = [:]
         var durations: [String: (Double, String, String, String)] = [:]
-        var currentIdx = -1
+        // index of orgItems to be played next
+        var currentIdx = 0
+        // true while the next item is being converted / loaded on the receiver
+        var loading = false
+        // the content URL that was loaded last on the receiver
+        var playingURL: URL?
         var currentItemID: Int = -1 {
             didSet {
                 print("currentItemID change", currentItemID, oldValue)
-                if currentItemID == oldValue {
+                if currentItemID == oldValue || currentItemID < 0 {
                     return
                 }
-                if oldValue < 0 { return }
-                for i in 0...oldValue {
-                    if let item = itemMap[i] {
-                        Task {
-                            print("Convert done", i, item.path)
-                            await Converter.Done(targetPath: item.path)
-                            await item.cancel()
-                            itemMap[i] = nil
-                        }
+                // the receiver moved to a new item: release the other conversions
+                for (i, item) in itemMap where i != currentItemID {
+                    itemMap[i] = nil
+                    Task {
+                        print("Convert done", i, item.path)
+                        await Converter.Done(targetPath: item.path)
+                        await item.cancel()
                     }
                 }
             }
@@ -80,7 +84,6 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
                 return
             }
             if duration > 0, await !CastConverter.shared.playlist {
-                print("set sec", sec, duration, sec / duration)
                 await CloudFactory.shared.mark.setMark(storage: storage, targetID: id, parentID: parent, position: sec / duration)
             }
         }
@@ -92,90 +95,143 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
             itemMap.removeAll()
         }
         
-        func nextItem() async -> (Int, RemoteItem)? {
-            if currentIdx + 1 < orgItems.count {
-                currentIdx += 1
+        var itemCount: Int {
+            orgItems.count
+        }
+
+        var waitItemCount: Int {
+            if orgItems.isEmpty {
+                0
+            }
+            else if loop {
+                Int.max
             }
             else {
-                if loop {
-                    if shuffle {
-                        orgItems.shuffle()
+                max(0, orgItems.count - currentIdx)
+            }
+        }
+        
+        // same order as the FFmpeg player: start from the tapped item,
+        // shuffle when (re)starting from the top of the list
+        func nextItem() async -> (Int, RemoteItem)? {
+            var tries = 0
+            while tries < orgItems.count {
+                if currentIdx >= orgItems.count {
+                    if loop {
+                        currentIdx = 0
                     }
-                    currentIdx = 0
+                    else {
+                        return nil
+                    }
                 }
-                else {
-                    return nil
+                if currentIdx == 0, shuffle {
+                    orgItems.shuffle()
                 }
-            }
-            let (storage, fileid) = orgItems[currentIdx]
-            if let remoteItem = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid)?.getItem() {
-                itemMap[currentIdx] = remoteItem
-                return (currentIdx, remoteItem)
-            }
-            if currentIdx > 0 {
-                return await nextItem()
+                let cur = currentIdx
+                currentIdx += 1
+                tries += 1
+                let (storage, fileid) = orgItems[cur]
+                if let remoteItem = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid)?.getItem() {
+                    // the same index comes again (looping a single item, etc.):
+                    // the didSet of currentItemID does not release it, so release the old one here,
+                    // before the new conversion starts (cancel() stops the storage work in the background)
+                    if let old = itemMap[cur] {
+                        itemMap[cur] = nil
+                        await Converter.Done(targetPath: old.path)
+                        await old.cancel()
+                    }
+                    itemMap[cur] = remoteItem
+                    return (cur, remoteItem)
+                }
             }
             return nil
         }
         
-        func setItems(_ items: [(String, String)]) async {
+        func setItems(_ items: [(String, String)], initIdx: Int = 0) async {
             await finish()
             orgItems = items
-            if shuffle {
-                orgItems.shuffle()
+            currentIdx = min(max(initIdx, 0), items.count)
+            currentItemID = -1
+            loading = false
+            playingURL = nil
+        }
+
+        func setLoading(_ value: Bool) {
+            loading = value
+        }
+
+        func setPlayingURL(_ url: URL?) {
+            playingURL = url
+        }
+
+        // Called on each media status update.
+        // Returns true when the item we loaded has ended and the next one should be played.
+        func handleStatus(url: URL?, state: GCKMediaPlayerState, reason: GCKMediaPlayerIdleReason) -> Bool {
+            guard let playingURL else {
+                return false
             }
-            currentIdx = -1
+            if let url, url != playingURL {
+                // status of an older item
+                return false
+            }
+            switch state {
+            case .playing, .paused, .buffering, .loading:
+                if url == playingURL {
+                    // the receiver has started our item
+                    loading = false
+                }
+                return false
+            case .idle:
+                if reason == .error || (reason == .finished && !loading) {
+                    self.playingURL = nil
+                    loading = false
+                    return true
+                }
+                return false
+            default:
+                return false
+            }
         }
     }
     var prop = Items()
-    var waiting: Int64 = 0
 
     var timer: Timer?
     var playlist = false
     
     func remoteMediaClient(_ client: GCKRemoteMediaClient, didUpdate mediaMetadata: GCKMediaMetadata?) {
-        if let itemID = mediaMetadata?.integer(forKey: kGCKMetadataKeyQueueItemID) {
+        if let mediaMetadata, mediaMetadata.containsKey(kGCKMetadataKeyQueueItemID) {
+            let itemID = mediaMetadata.integer(forKey: kGCKMetadataKeyQueueItemID)
             print("itemID", itemID)
             Task {
                 await prop.setCurrentItemID(itemID)
             }
         }
-        if mediaMetadata == nil {
-            Task {
-                await prop.setCurrentItemID(-1)
-            }
-            print("queue next item immidiaetly")
-            Task {
-                await playNext(true)
-            }
-        }
-        else {
-            if waiting < 1 {
-                OSAtomicIncrement64(&waiting)
-                print("queue next item")
-                Task {
-                    await playNext()
-                }
-            }
-        }
     }
     
     func remoteMediaClient(_ client: GCKRemoteMediaClient, didUpdate mediaStatus: GCKMediaStatus?) {
-        if mediaStatus?.nextQueueItem == nil {
-            myButton.isEnabled = false
+        guard let mediaStatus else {
+            return
         }
-        else {
-            myButton.isEnabled = true
-        }
-        if let url = mediaStatus?.mediaInformation?.contentURL, let sec = mediaStatus?.streamPosition, sec > 0 {
-            Task {
+        let url = mediaStatus.mediaInformation?.contentURL
+        let state = mediaStatus.playerState
+        let reason = mediaStatus.idleReason
+        let sec = mediaStatus.streamPosition
+        Task {
+            if let url, sec > 0 {
                 await prop.playDone(url: url, sec: sec)
             }
-            if waiting < 1, mediaStatus?.nextQueueItem == nil || mediaStatus?.currentQueueItem == nil {
-                OSAtomicIncrement64(&waiting)
-                print("queue next item")
-                Task {
+            if await prop.handleStatus(url: url, state: state, reason: reason) {
+                if await prop.waitItemCount > 0 {
                     await playNext()
+                }
+            }
+            let hasNext = await prop.waitItemCount > 0
+            let loading = await prop.loading
+            let enabled = hasNext && !loading
+            await MainActor.run {
+                myButton.isEnabled = enabled
+                if !loading {
+                    showLoadingIndicator(false)
                 }
             }
         }
@@ -185,12 +241,22 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
     func didTapMyButton() {
         let castContext = GCKCastContext.sharedInstance()
         if castContext.castState == .connected || castContext.castState == .connecting {
-            if let remoteClient = castContext.sessionManager.currentSession?.remoteMediaClient {
-                if let next = remoteClient.mediaStatus?.nextQueueItem {
-                    remoteClient.queueJumpToItem(withID: next.itemID, playPosition: 0, customData: nil)
-                }
-                else {
-                    myButton.isEnabled = false
+            myButton.isEnabled = false
+            Task {
+                if await prop.waitItemCount > 0, await !prop.loading {
+                    if let client = castContext.sessionManager.currentCastSession?.remoteMediaClient {
+                        // mark as loading first, so that status changes of the current item do not advance again
+                        await prop.setLoading(true)
+                        // forget the current URL, so that its paused status does not end the loading state
+                        await prop.setPlayingURL(nil)
+                        await MainActor.run {
+                            showLoadingIndicator(true)
+                        }
+                        // pause (not stop) the current item, so that the expanded controller stays open
+                        // until the next item replaces it by loadMedia
+                        client.pause()
+                        await playNext()
+                    }
                 }
             }
         }
@@ -212,6 +278,38 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
         expandedController.setCustomButton(myButton, at: 3)
     }
     
+    // overlay window above everything (the expanded controller and the parent screens),
+    // so the spinner stays visible even when the expanded controller closes by itself
+    var loadingWindow: UIWindow?
+
+    // spinner while the next item is converted
+    @MainActor
+    func showLoadingIndicator(_ show: Bool) {
+        if show {
+            if loadingWindow == nil {
+                let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
+                    return
+                }
+                let window = UIWindow(windowScene: scene)
+                window.windowLevel = .alert + 1
+                window.backgroundColor = .clear
+                // let touches pass through to the controller / screens below
+                window.isUserInteractionEnabled = false
+                let root = UIHostingController(rootView: CastLoadingView())
+                root.view.backgroundColor = .clear
+                root.view.isUserInteractionEnabled = false
+                window.rootViewController = root
+                loadingWindow = window
+            }
+            loadingWindow?.isHidden = false
+        }
+        else {
+            loadingWindow?.isHidden = true
+            loadingWindow = nil
+        }
+    }
+
     @MainActor
     func showController() async {
         let castContext = GCKCastContext.sharedInstance()
@@ -219,11 +317,11 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
     }
     
     @concurrent
-    func playNext(_ immidiate: Bool = false) async {
+    func playNext(failCount: Int = 0) async {
         await addNextButton()
-        Task { @MainActor in
-            if timer == nil {
-                timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+        Task { @MainActor [weak self] in
+            if self?.timer == nil {
+                self?.timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
                     let castContext = GCKCastContext.sharedInstance()
                     if castContext.castState == .connected || castContext.castState == .connecting {
                         return
@@ -231,14 +329,24 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
                     Task {
                         await self?.prop.finish()
                     }
+                    // the session ended: do not leave the overlay spinner on screen
+                    MainActor.assumeIsolated {
+                        self?.showLoadingIndicator(false)
+                    }
                     self?.timer?.invalidate()
                     self?.timer = nil
                 }
             }
         }
+        await prop.setLoading(true)
+        await prop.setPlayingURL(nil)
+        await MainActor.run {
+            showLoadingIndicator(true)
+        }
         guard let (index, item) = await prop.nextItem() else {
-            Task { @MainActor in
-                OSAtomicDecrement64(&waiting)
+            await prop.setLoading(false)
+            await MainActor.run {
+                showLoadingIndicator(false)
             }
             return
         }
@@ -251,8 +359,12 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
         if stop > 0 {
             info.playduration = Double(stop)
         }
-        print(item.path)
-        if let url = await Converter.Play(item: info) {
+        var sound_only = false
+        if let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession {
+            let supportsVideo = session.device.hasCapabilities(.videoOut)
+            sound_only = !supportsVideo
+        }
+        if let url = await Converter.Play(item: info, sound_only: sound_only) {
             let randID = url.deletingLastPathComponent().lastPathComponent
             if await Converter.start_encode(randID: randID) {
                 var sleepCount = 0
@@ -264,7 +376,14 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
             }
             if await !Converter.runState(randID: randID) {
                 print("Convert failed.")
-                await playNext()
+                await prop.setLoading(false)
+                await MainActor.run {
+                    showLoadingIndicator(false)
+                }
+                // skip to the next item, but give up after trying the whole list
+                if await prop.waitItemCount > 0, await failCount + 1 < prop.itemCount {
+                    await playNext(failCount: failCount + 1)
+                }
                 return
             }
 
@@ -277,70 +396,60 @@ class CastConverter: NSObject, GCKRemoteMediaClientListener {
             mediaInfoBuilder.metadata = metadata
             let itemBuilder = GCKMediaQueueItemBuilder()
             itemBuilder.mediaInformation = mediaInfoBuilder.build()
-            itemBuilder.startTime = 0
             itemBuilder.autoplay = true
             let newItem = itemBuilder.build()
-            if await prop.currentIdx != 0 {
-                let castContext = GCKCastContext.sharedInstance()
-                if let client = castContext.sessionManager.currentCastSession?.remoteMediaClient {
-                    if immidiate {
-                        let request = GCKMediaLoadRequestDataBuilder()
-                        let queue = GCKMediaQueueDataBuilder(queueType: .generic)
-                        queue.items = [newItem]
-                        request.queueData = queue.build()
-                        request.startTime = 0
-                        client.loadMedia(with: request.build())
-                    }
-                    else {
-                        client.queueInsert(newItem, beforeItemWithID: kGCKMediaQueueInvalidItemID)
-                    }
-                }
-                Task { @MainActor in
-                    myButton.isEnabled = true
-                }
-            }
-            else {
+            let castContext = GCKCastContext.sharedInstance()
+            if let client = castContext.sessionManager.currentCastSession?.remoteMediaClient {
+                // loading stays true until the receiver reports this URL as started
+                await prop.setPlayingURL(url)
                 let request = GCKMediaLoadRequestDataBuilder()
                 let queue = GCKMediaQueueDataBuilder(queueType: .generic)
                 queue.items = [newItem]
                 request.queueData = queue.build()
-                request.startTime = 0
-                let castContext = GCKCastContext.sharedInstance()
-                if let client = castContext.sessionManager.currentCastSession?.remoteMediaClient {
-                    client.loadMedia(with: request.build())
-                }
-                Task { @MainActor in
-                    myButton.isEnabled = false
+                client.loadMedia(with: request.build())
+            }
+            else {
+                await prop.setLoading(false)
+                await MainActor.run {
+                    showLoadingIndicator(false)
                 }
             }
-
-            let castContext = GCKCastContext.sharedInstance()
             if Converter.IsCasting(), castContext.castState == .connected || castContext.castState == .connecting {
                 await showController()
             }
         }
-        Task { @MainActor in
-            OSAtomicDecrement64(&waiting)
+        else {
+            print("Convert start failed.")
+            await prop.setLoading(false)
+            await MainActor.run {
+                showLoadingIndicator(false)
+            }
+            if await prop.waitItemCount > 0, await failCount + 1 < prop.itemCount {
+                await playNext(failCount: failCount + 1)
+            }
         }
     }
 }
 
-func playConverter(storages: [String], fileids: [String], playlist: Bool = false) async {
-    var items: [(String, String)] = []
+func playConverter(storages: [String], fileids: [String], initIdx: Int, playlist: Bool = false) async {
+    let mediaExt: Set<String> = [
+        // movie
+        "mp4", "mkv", "webm", "avi", "mov", "wmv", "flv", "m4v", "3gp", "ts", "m2ts",
+        // sound
+        "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "alac",
+    ]
+
+    // show the spinner from the start: checking the file types can take a while
+    await MainActor.run {
+        CastConverter.shared.showLoadingIndicator(true)
+    }
+    var items: [(Int, String, String)] = []
     await withTaskGroup { group in
-        for (storage, fileid) in zip(storages, fileids) {
-            group.addTask { () -> (String, String)? in
+        for (i, (storage, fileid)) in zip(storages, fileids).enumerated() {
+            group.addTask { () -> (Int, String, String)? in
                 if let remoteItem = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid)?.getItem() {
-                    if let uti = UTType(filenameExtension: remoteItem.ext), uti.conforms(to: .text) {
-                    }
-                    else if let uti = UTType(filenameExtension: remoteItem.ext), uti.conforms(to: .image) {
-                    }
-                    else if let uti = UTType(filenameExtension: remoteItem.ext), uti.conforms(to: .pdf) {
-                    }
-                    else if remoteItem.ext == "cue" {
-                    }
-                    else {
-                        return (storage, fileid)
+                    if let uti = UTType(filenameExtension: remoteItem.ext), (uti.conforms(to: .movie) || uti.conforms(to: .video) || uti.conforms(to: .audio) || mediaExt.contains(remoteItem.ext.lowercased())) {
+                        return (i, storage, fileid)
                     }
                 }
                 return nil
@@ -352,14 +461,37 @@ func playConverter(storages: [String], fileids: [String], playlist: Bool = false
             }
         }
     }
-    CastConverter.shared.playlist = playlist
+    items.sort(by: { $0.0 < $1.0 })
+    let idx = items.firstIndex(where: { $1 == storages[initIdx] && $2 == fileids[initIdx] }) ?? 0
     let castContext = GCKCastContext.sharedInstance()
     if castContext.castState == .connected || castContext.castState == .connecting {
-        if let remoteClient = castContext.sessionManager.currentSession?.remoteMediaClient, remoteClient.mediaStatus?.queueItemCount ?? 0 == 0 {
-            await CastConverter.shared.prop.setItems(items)
+        if let remoteClient = castContext.sessionManager.currentSession?.remoteMediaClient {
+            CastConverter.shared.playlist = playlist
+            await CastConverter.shared.prop.setItems(items.map({ ($1, $2) }), initIdx: idx)
             remoteClient.add(CastConverter.shared)
-            OSAtomicIncrement64(&CastConverter.shared.waiting)
+            // playNext keeps the spinner until the receiver starts playing
             await CastConverter.shared.playNext()
+            return
+        }
+    }
+    await MainActor.run {
+        CastConverter.shared.showLoadingIndicator(false)
+    }
+}
+
+// same look as the spinner of the item list views
+struct CastLoadingView: View {
+    var body: some View {
+        ZStack {
+            Color.clear
+            ProgressView()
+                .padding(30)
+                .background {
+                    Color(uiColor: .systemBackground)
+                        .opacity(0.9)
+                }
+                .scaleEffect(3)
+                .cornerRadius(10)
         }
     }
 }

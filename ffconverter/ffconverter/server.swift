@@ -261,6 +261,20 @@ class HTTPserver {
             return false
         }
         let methodComp = methodLine.components(separatedBy: " ")
+        if methodComp[0] == "OPTIONS", methodComp.count == 3 {
+            let optionsHeader = [
+                "HTTP/1.1 200 OK",
+                "Allow: GET, OPTIONS",
+                "Access-Control-Allow-Origin: *",
+                "Access-Control-Allow-Methods: GET, OPTIONS",
+                "Access-Control-Allow-Headers: *",
+                "Access-Control-Expose-Headers: *",
+                "Connection: Close",
+                "\r\n"
+            ].joined(separator: "\r\n")
+            let _ = writer(Array(optionsHeader.utf8))
+            return true
+        }
         if methodComp[0] == "GET", methodComp.count == 3 {
             let reqpath = methodComp[1]
             guard reqpath.starts(with: "/") else {
@@ -277,49 +291,60 @@ class HTTPserver {
             switch target.pathExtension {
             case "html":
                 contentType = "text/html"
+                appendHeader = ["Access-Control-Allow-Origin: *",
+                                "Access-Control-Allow-Methods: GET, OPTIONS",
+                                "Access-Control-Allow-Headers: *",
+                                "Access-Control-Expose-Headers: *"]
+                    .joined(separator: "\r\n") + "\r\n"
             case "m3u8":
                 contentType = "application/vnd.apple.mpegurl"
                 appendHeader = ["Access-Control-Allow-Origin: *",
-                                "Access-Control-Allow-Method: GET",
+                                "Access-Control-Allow-Methods: GET, OPTIONS",
                                 "Access-Control-Allow-Headers: *",
                                 "Access-Control-Expose-Headers: *"]
                     .joined(separator: "\r\n") + "\r\n"
             case "ts":
-                contentType = "video/MP2T"
+                contentType = "video/mp2t"
                 appendHeader = ["Access-Control-Allow-Origin: *",
-                                "Access-Control-Allow-Method: GET",
+                                "Access-Control-Allow-Methods: GET, OPTIONS",
                                 "Access-Control-Allow-Headers: *",
                                 "Access-Control-Expose-Headers: *"]
                     .joined(separator: "\r\n") + "\r\n"
             case "vtt":
                 contentType = "text/vtt"
                 appendHeader = ["Access-Control-Allow-Origin: *",
-                                "Access-Control-Allow-Method: GET",
+                                "Access-Control-Allow-Methods: GET, OPTIONS",
                                 "Access-Control-Allow-Headers: *",
                                 "Access-Control-Expose-Headers: *"]
                     .joined(separator: "\r\n") + "\r\n"
             case "m4s":
                 contentType = "video/iso.segment"
                 appendHeader = ["Access-Control-Allow-Origin: *",
-                                "Access-Control-Allow-Method: GET",
+                                "Access-Control-Allow-Methods: GET, OPTIONS",
                                 "Access-Control-Allow-Headers: *",
                                 "Access-Control-Expose-Headers: *"]
                     .joined(separator: "\r\n") + "\r\n"
             case "mp4":
                 contentType = "video/mp4"
                 appendHeader = ["Access-Control-Allow-Origin: *",
-                                "Access-Control-Allow-Method: GET",
+                                "Access-Control-Allow-Methods: GET, OPTIONS",
                                 "Access-Control-Allow-Headers: *",
                                 "Access-Control-Expose-Headers: *"]
                     .joined(separator: "\r\n") + "\r\n"
             default:
                 contentType = "text/plain"
+                appendHeader = ["Access-Control-Allow-Origin: *",
+                                "Access-Control-Allow-Methods: GET, OPTIONS",
+                                "Access-Control-Allow-Headers: *",
+                                "Access-Control-Expose-Headers: *"]
+                    .joined(separator: "\r\n") + "\r\n"
             }
 
             if let segment = Int(reqfile.suffix(11).prefix(8)) {
                 let randID = String(reqfile.prefix(36))
-                print(randID, segment)
-                await Converter.touch(randID: randID, segment: segment)
+                let streamID = Int(reqfile.dropLast(18).dropFirst(37)) ?? -1
+                print(randID, streamID, segment)
+                await Converter.touch(randID: randID, segment: segment, streamID: streamID)
             }
 
             guard let attr = try? FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false)) else {
@@ -437,7 +462,7 @@ class HTTPserver {
             // Check for IPv4 or IPv6 interface:
             let addrFamily = interface.ifa_addr.pointee.sa_family
             if addrFamily == UInt8(AF_INET) || addrFamily == UInt8(AF_INET6) {
-                
+
                 // Check interface name:
                 let name = String(cString: interface.ifa_name)
                 if  name == "en0" {

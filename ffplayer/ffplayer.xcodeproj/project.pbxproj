@@ -9,9 +9,9 @@
 /* Begin PBXBuildFile section */
 		3C11C0FF2243DDA6006EA640 /* player_base.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 3C11C0FD2243DDA6006EA640 /* player_base.cpp */; };
 		3C11C1002243DDA6006EA640 /* player_base.hpp in Headers */ = {isa = PBXBuildFile; fileRef = 3C11C0FE2243DDA6006EA640 /* player_base.hpp */; };
-		3C11C10A22442985006EA640 /* player_param.h in Headers */ = {isa = PBXBuildFile; fileRef = 3C11C1052243E8A0006EA640 /* player_param.h */; };
-		3C11C10D224429EC006EA640 /* player_main.h in Headers */ = {isa = PBXBuildFile; fileRef = 3C11C10B224429EC006EA640 /* player_main.h */; settings = {ATTRIBUTES = (Public, ); }; };
-		3C11C10E224429EC006EA640 /* player_main.c in Sources */ = {isa = PBXBuildFile; fileRef = 3C11C10C224429EC006EA640 /* player_main.c */; };
+		3C11C10A22442985006EA640 /* player_param.hpp in Headers */ = {isa = PBXBuildFile; fileRef = 3C11C1052243E8A0006EA640 /* player_param.hpp */; };
+		3C11C10D224429EC006EA640 /* player_main.hpp in Headers */ = {isa = PBXBuildFile; fileRef = 3C11C10B224429EC006EA640 /* player_main.hpp */; settings = {ATTRIBUTES = (Public, ); }; };
+		3C11C10E224429EC006EA640 /* player_main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 3C11C10C224429EC006EA640 /* player_main.cpp */; };
 		3C40093F2242CB9D0028A45A /* ffplayer.h in Headers */ = {isa = PBXBuildFile; fileRef = 3C4009312242CB9D0028A45A /* ffplayer.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		3C4009722242DBA00028A45A /* player.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C4009712242DBA00028A45A /* player.swift */; };
 		3F01301F2373A810004A2F8B /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 3F0130212373A810004A2F8B /* Localizable.strings */; };
@@ -33,9 +33,9 @@
 /* Begin PBXFileReference section */
 		3C11C0FD2243DDA6006EA640 /* player_base.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = player_base.cpp; sourceTree = "<group>"; };
 		3C11C0FE2243DDA6006EA640 /* player_base.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = player_base.hpp; sourceTree = "<group>"; };
-		3C11C1052243E8A0006EA640 /* player_param.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = player_param.h; sourceTree = "<group>"; };
-		3C11C10B224429EC006EA640 /* player_main.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = player_main.h; sourceTree = "<group>"; };
-		3C11C10C224429EC006EA640 /* player_main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = player_main.c; sourceTree = "<group>"; };
+		3C11C1052243E8A0006EA640 /* player_param.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = player_param.hpp; sourceTree = "<group>"; };
+		3C11C10B224429EC006EA640 /* player_main.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = player_main.hpp; sourceTree = "<group>"; };
+		3C11C10C224429EC006EA640 /* player_main.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = player_main.cpp; sourceTree = "<group>"; };
 		3C40092E2242CB9D0028A45A /* ffplayer.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = ffplayer.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		3C4009312242CB9D0028A45A /* ffplayer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ffplayer.h; sourceTree = "<group>"; };
 		3C4009322242CB9D0028A45A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -105,9 +105,9 @@
 				3C4009712242DBA00028A45A /* player.swift */,
 				3C11C0FD2243DDA6006EA640 /* player_base.cpp */,
 				3C11C0FE2243DDA6006EA640 /* player_base.hpp */,
-				3C11C1052243E8A0006EA640 /* player_param.h */,
-				3C11C10B224429EC006EA640 /* player_main.h */,
-				3C11C10C224429EC006EA640 /* player_main.c */,
+				3C11C1052243E8A0006EA640 /* player_param.hpp */,
+				3C11C10B224429EC006EA640 /* player_main.hpp */,
+				3C11C10C224429EC006EA640 /* player_main.cpp */,
 				3F0130212373A810004A2F8B /* Localizable.strings */,
 			);
 			path = ffplayer;
@@ -132,10 +132,10 @@
 			isa = PBXHeadersBuildPhase;
 			files = (
 				3C40093F2242CB9D0028A45A /* ffplayer.h in Headers */,
-				3C11C10D224429EC006EA640 /* player_main.h in Headers */,
+				3C11C10D224429EC006EA640 /* player_main.hpp in Headers */,
 				BE189AF7301F1CD600CA48CD /* ebur128.h in Headers */,
 				3F9151CD236C101A00E5EF65 /* packetQueue.hpp in Headers */,
-				3C11C10A22442985006EA640 /* player_param.h in Headers */,
+				3C11C10A22442985006EA640 /* player_param.hpp in Headers */,
 				3C11C1002243DDA6006EA640 /* player_base.hpp in Headers */,
 			);
 		};
@@ -214,7 +214,7 @@
 				3F9151CE236C101A00E5EF65 /* packetQueue.cpp in Sources */,
 				3C11C0FF2243DDA6006EA640 /* player_base.cpp in Sources */,
 				BE189AF8301F1CD600CA48CD /* ebur128.c in Sources */,
-				3C11C10E224429EC006EA640 /* player_main.c in Sources */,
+				3C11C10E224429EC006EA640 /* player_main.cpp in Sources */,
 			);
 		};
 /* End PBXSourcesBuildPhase section */
@@ -407,6 +407,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_INCLUDE_PATHS = ../library;
 				SWIFT_OBJC_BRIDGING_HEADER = "";
+				SWIFT_OBJC_INTEROP_MODE = objc;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -451,6 +452,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_INCLUDE_PATHS = ../library;
 				SWIFT_OBJC_BRIDGING_HEADER = "";
+				SWIFT_OBJC_INTEROP_MODE = objc;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

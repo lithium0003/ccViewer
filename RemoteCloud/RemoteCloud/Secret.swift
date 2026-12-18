@@ -26,4 +26,8 @@ class SecretItems {
         public static let client_id = ""
         public static let client_secret = ""
     }
+    public class Drime {
+        public static let client_id = ""
+        public static let callbackUrlScheme = "info.lithium03.ccViewer.drime"
+    }
 }

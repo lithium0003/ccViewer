@@ -64,11 +64,11 @@ public class Converter {
         await c.args.playdone(targetPath: targetPath)
     }
 
-    public class func Play(item: ConvertIteminfo) async -> URL? {
+    public class func Play(item: ConvertIteminfo, sound_only: Bool) async -> URL? {
         guard let c = converter else {
             return nil
         }
-        return await c.play(info: item)
+        return await c.play(info: item, sound_only: sound_only)
     }
 
     public class func start_encode(randID: String) async -> Bool {
@@ -92,7 +92,7 @@ public class Converter {
         return await c.args.fileReady(randID: randID)
     }
 
-    public class func touch(randID: String, segment: Int) async {
+    public class func touch(randID: String, segment: Int, streamID: Int) async {
         guard let c = converter else {
             return
         }
@@ -101,6 +101,9 @@ public class Converter {
         }
         await c.args.set_lasttouch(item: randID, t: Date())
         r.encoder.last_touch = Date()
+        // a request of any stream marks every stream as touched:
+        // the receiver never reads unselected audio tracks, so touching per stream
+        // would leave them waiting (and block the decoding of the others)
         for w in r.encoder.writer {
             w?.set_touch(count: segment)
         }
@@ -184,12 +187,17 @@ class convert {
             holdfiles[item]
         }
 
-        func get_items(item: String) -> String? {
-            items[item]
+        // the same file is converted separately for video devices and for sound only devices
+        static func itemKey(item: String, sound_only: Bool) -> String {
+            (sound_only ? "sound:" : "video:") + item
         }
 
-        func set_item(item: String, randID: String) {
-            items[item] = randID
+        func get_items(item: String, sound_only: Bool) -> String? {
+            items[Self.itemKey(item: item, sound_only: sound_only)]
+        }
+
+        func set_item(item: String, sound_only: Bool, randID: String) {
+            items[Self.itemKey(item: item, sound_only: sound_only)] = randID
         }
         
         func get_lasttouch(item: String) -> Date? {
@@ -208,24 +216,27 @@ class convert {
 
         func playdone(targetPath: String) {
             print("playdone", targetPath)
-            guard let randID = items[targetPath] else {
-                return
-            }
-            print("playdone", randID)
-
-            if let r = running[randID] {
-                r.encoder.last_touch = Date()
-                r.abort()
-            }
-            if let urlout = holdfiles[randID] {
-                do {
-                    try FileManager.default.removeItem(at: urlout)
-                } catch {
-                    print("Could not clear temp folder: \(error)")
+            for sound_only in [false, true] {
+                let key = Self.itemKey(item: targetPath, sound_only: sound_only)
+                guard let randID = items[key] else {
+                    continue
                 }
-                holdfiles[randID] = nil
+                print("playdone", randID)
+
+                if let r = running[randID] {
+                    r.encoder.last_touch = Date()
+                    r.abort()
+                }
+                if let urlout = holdfiles[randID] {
+                    do {
+                        try FileManager.default.removeItem(at: urlout)
+                    } catch {
+                        print("Could not clear temp folder: \(error)")
+                    }
+                    holdfiles[randID] = nil
+                }
+                items[key] = nil
             }
-            items[targetPath] = nil
         }
 
         deinit {
@@ -281,7 +292,7 @@ class convert {
         }
     }
     
-    func play(info: ConvertIteminfo) async -> URL? {
+    func play(info: ConvertIteminfo, sound_only: Bool) async -> URL? {
         guard let host = HTTPserver.getWiFiAddress() else {
             return nil
         }
@@ -294,7 +305,7 @@ class convert {
         }
 
         let item = info.item
-        if let id = await args.get_items(item: item.path) {
+        if let id = await args.get_items(item: item.path, sound_only: sound_only) {
             return URL(string: "http://\(fixedHost):\(port)/\(id)/stream.m3u8")!
         }
         
@@ -308,11 +319,12 @@ class convert {
         while !FileManager.default.fileExists(atPath: urlout.path(percentEncoded: false)) {
             sleep(1)
         }
-        guard let encoder = Encoder(dest: urlout) else {
+        guard let encoder = Encoder(dest: urlout, soundDevice: sound_only) else {
             return nil
         }
-        await args.set_item(item: item.path, randID: randID)
+        await args.set_item(item: item.path, sound_only: sound_only, randID: randID)
         let playURL = URL(string: "http://\(fixedHost):\(port)/\(randID)/stream.m3u8")!
+        //print(playURL)
         let bridge = await StreamBridgeConvert(info: info, name: item.name, encoder: encoder)
         await args.set_running(randID: randID, bridge: bridge, urlout: urlout)
         return playURL
@@ -348,7 +360,7 @@ class StreamBridgeConvert {
         (ref, pts, key, src_data, src_linesize, src_height) in
         if let ref_unwrapped = ref {
             let stream = Unmanaged<StreamBridgeConvert>.fromOpaque(ref_unwrapped).takeUnretainedValue()
-            stream.encoder.encode_frame(src_data: src_data, src_linesizes: src_linesize, src_height: src_height, pts: pts, key: key == 1)
+            stream.encoder.encode_frame(src_data: src_data, src_linesizes: src_linesize, src_height: src_height, pts: pts, key: key != 0)
         }
     }
     
@@ -428,6 +440,14 @@ class StreamBridgeConvert {
         }
     }
 
+    let finish_stream: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void = {
+        (ref, streamidx) in
+        if let ref_unwrapped = ref {
+            let stream = Unmanaged<StreamBridgeConvert>.fromOpaque(ref_unwrapped).takeUnretainedValue()
+            stream.encoder.finish_stream(idx: Int(streamidx))
+        }
+    }
+
     let stream_count: @convention(c) (UnsafeMutableRawPointer?, Int32, Int32, UnsafePointer<UnsafePointer<CChar>?>?, Int32, Int32, UnsafePointer<UnsafePointer<CChar>?>?) -> Void = {
         (ref, audios, main_audio, audio_lng, subtitles, main_subtitle, subtitle_lng) in
         if let ref_unwrapped = ref, let alang = audio_lng {
@@ -448,16 +468,21 @@ class StreamBridgeConvert {
         }
     }
 
+    let is_need_wait: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32 = {
+        (ref, streamidx) in
+        if let ref_unwrapped = ref {
+            let stream = Unmanaged<StreamBridgeConvert>.fromOpaque(ref_unwrapped).takeUnretainedValue()
+            return (!stream.isCancel && stream.encoder.needWait(idx: Int(streamidx))) ? 1 : 0
+        }
+        return 0
+    }
+    
     let read_packet: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<UInt8>?, Int32) -> Int32 = {
         (ref, buf, buf_size) in
         var count = 0
         if let ref_unwrapped = ref, let buf_unwrapped = buf {
             let buf_array = UnsafeMutableBufferPointer<UInt8>(start: buf_unwrapped, count: Int(buf_size))
             let stream = Unmanaged<StreamBridgeConvert>.fromOpaque(ref_unwrapped).takeUnretainedValue()
-            while !stream.isCancel && stream.encoder.needWait {
-                print(stream.name, "wait")
-                sleep(1)
-            }
             if stream.isCancel {
                 return averror_exit
             }
@@ -625,9 +650,10 @@ class StreamBridgeConvert {
                                        start, duration,
                                        UserDefaults.standard.bool(forKey: "ARIB_subtitle_convert_to_text_cast") ? 1: 0,
                                        set_duration,
+                                       is_need_wait,
                                        read_packet, seek, cancel,
                                        encode, encode_sound, encode_text, finish,
-                                       stream_count, select_stream)
+                                       stream_count, select_stream, finish_stream)
             run_play(sdlparam)
             let ret = run_finish(self.sdlparam) == 0 ? true : false
             self.encoder.finish_encode()

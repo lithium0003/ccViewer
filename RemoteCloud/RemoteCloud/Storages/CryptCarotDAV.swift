@@ -164,7 +164,7 @@ public class CryptCarotDAV: ChildStorage {
     }
     
     override func ConvertEncryptSize(size: Int64) -> Int64 {
-        return size + Int64(BlockSizeByte + CryptFooterByte + CryptFooterByte)
+        return size + Int64(BlockSizeByte + CryptHeaderByte + CryptFooterByte)
     }
     
     let BlockSize = 128
@@ -374,7 +374,7 @@ public class CryptCarotDAV: ChildStorage {
         var len = 0
         var bodylen = 0
         repeat {
-            len = input.read(&buffer, maxLength: buffer.count)
+            len = input.readFully(&buffer, maxLength: buffer.count)
             if len < 0 {
                 print(input.streamError ?? "")
                 return nil

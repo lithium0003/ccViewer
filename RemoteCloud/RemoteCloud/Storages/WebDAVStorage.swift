@@ -21,22 +21,43 @@ struct WebDAVLoginView: View {
     @State var textURI = ""
     @State var textUser = ""
     @State var textPass = ""
+    @State var showPassword = false
+    /// signing in again: the server and the user stay as they are
+    var presetURI: String? = nil
+    var presetUser = ""
 
     var body: some View {
         ZStack {
             Form {
                 Section("URL") {
                     TextField("https://localhost/webdav/", text: $textURI)
+                        .disabled(presetURI != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }
                 Section("Username") {
                     TextField("(Optional)", text: $textUser)
+                        .disabled(presetURI != nil)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }
                 Section("Password") {
-                    SecureField("(Optional)", text: $textPass)
+                    HStack {
+                        if showPassword {
+                            TextField("(Optional)", text: $textPass)
+                                .textInputAutocapitalization(.never)
+                                .disableAutocorrection(true)
+                        } else {
+                            SecureField("(Optional)", text: $textPass)
+                        }
+                        Button {
+                            showPassword.toggle()
+                        } label: {
+                            Image(systemName: showPassword ? "eye.slash" : "eye")
+                                .tint(showPassword ? .accentColor : .gray)
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
                 Button("Connect") {
                     if textURI.isEmpty {
@@ -65,6 +86,12 @@ struct WebDAVLoginView: View {
                     }
                     .scaleEffect(3)
                     .cornerRadius(10)
+            }
+        }
+        .onAppear {
+            if let presetURI, textURI.isEmpty {
+                textURI = presetURI
+                textUser = presetUser
             }
         }
         .onDisappear {
@@ -157,6 +184,8 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
         }
         
         guard challenge.previousFailureCount < 3 else {
+            // the server keeps refusing the saved user and password
+            reauthRefused = true
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
@@ -225,6 +254,97 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
         return authRet
     }
     
+    // MARK: - sign in again
+    
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    public override func needsReauth() async -> Bool {
+        reauthRefused
+    }
+    
+    /// answers the challenges of one request with a user and password which are not saved yet
+    final class TrialCredential: NSObject, URLSessionTaskDelegate {
+        let user: String
+        let pass: String
+        init(user: String, pass: String) {
+            self.user = user
+            self.pass = pass
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            let authMethod = challenge.protectionSpace.authenticationMethod
+            guard authMethod == NSURLAuthenticationMethodHTTPBasic || authMethod == NSURLAuthenticationMethodHTTPDigest else {
+                completionHandler(.performDefaultHandling, nil)
+                return
+            }
+            guard challenge.previousFailureCount < 1 else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            completionHandler(.useCredential, URLCredential(user: user, password: pass, persistence: .none))
+        }
+    }
+    
+    /// The new password is tried on its own request, and saved only when the server takes it.
+    func reauthCallback(_ uri: String, _ user: String, _ pass: String) async -> Bool {
+        let savedURI = await accessURI()
+        let savedUser = await accessUsername()
+        guard let url = URL(string: savedURI) else {
+            lastAuthError = "Could not sign in to the server."
+            return false
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PROPFIND"
+        request.setValue("0", forHTTPHeaderField: "Depth")
+        // a session of its own: the shared one would answer with the credential it remembers
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (_, response) = try? await session.data(for: request, delegate: TrialCredential(user: savedUser, pass: pass)),
+              let status = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(status) else {
+            lastAuthError = "Could not sign in to the server."
+            return false
+        }
+        let _ = await setKeyChain(key: "\(storageName ?? "")_accessPassword", value: pass)
+        cache_accessPassword = pass
+        // forget the refused credential the shared session keeps for this server
+        if let host = url.host {
+            for (space, creds) in URLCredentialStorage.shared.allCredentials where space.host == host {
+                for (_, cred) in creds {
+                    URLCredentialStorage.shared.remove(cred, for: space)
+                }
+            }
+        }
+        reauthRefused = false
+        return true
+    }
+    
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        lastAuthError = nil
+        let uri = await accessURI()
+        let user = await accessUsername()
+        let ret = await withCheckedContinuation { authContinuation in
+            Task {
+                let presentRet = await withCheckedContinuation { continuation in
+                    callback(WebDAVLoginView(authContinuation: authContinuation, callback: reauthCallback, onDismiss: {
+                        authContinuation.resume(returning: false)
+                    }, presetURI: uri, presetUser: user), continuation)
+                }
+                guard presentRet else {
+                    authContinuation.resume(returning: false)
+                    return
+                }
+            }
+        }
+        if ret {
+            return .success
+        }
+        if let lastAuthError {
+            return .failed(lastAuthError)
+        }
+        return .cancelled
+    }
+    
     public override func logout() async {
         if let name = storageName {
             let _ = await delKeyChain(key: "\(name)_accessURI")
@@ -240,11 +360,23 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
         return true
     }
 
+    /// The decoded path of an href without its trailing "/", so an absolute URL and a path, "/a" and "/a/",
+    /// and different percent-encodings of the same name compare equal.
+    static func normalizedPath(_ href: String) -> String {
+        var path = URL(string: href)?.path(percentEncoded: false) ?? href.removingPercentEncoding ?? href
+        while path.count > 1, path.hasSuffix("/") {
+            path.removeLast()
+        }
+        return path.isEmpty ? "/" : path
+    }
+    
     func storeItem(item: [String: Any], existingItem: RemoteData? = nil, parentFileId: String? = nil, parentPath: String? = nil, accessUriPath: String?, context: NSManagedObjectContext) {
         guard let id = item["href"] as? String else { return }
         
-        if id.removingPercentEncoding == parentFileId?.removingPercentEncoding { return }
-        if let idURL = URL(string: id), let apath = accessUriPath, idURL.path == apath { return }
+        // the folder itself is in its own PROPFIND answer: skip it, whatever form the server writes its href in
+        let idPath = WebDAVStorage.normalizedPath(id)
+        if let parentFileId, parentFileId != "", idPath == WebDAVStorage.normalizedPath(parentFileId) { return }
+        if let apath = accessUriPath, idPath == WebDAVStorage.normalizedPath(apath) { return }
         
         guard let propstat = item["propstat"] as? [String: Any], let prop = propstat["prop"] as? [String: String] else { return }
         
@@ -308,85 +440,90 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
     }
     
     class DAVcollectionParser: NSObject, XMLParserDelegate {
-        var continuation: CheckedContinuation<[[String:Any]]?, Never>?
-        
         var response: [[String: Any]] = []
         var curElement: [String] = []
         var curProp: [String: Any] = [:]
         var prop: [String: String] = [:]
+        var multistatus = false
         
-        func parserDidStartDocument(_ parser: XMLParser) {
-            print("parser Start")
+        /// Parse a PROPFIND/PROPPATCH multistatus body. nil unless the document parsed and its root is a multistatus,
+        /// so an error page (HTML, an error XML or an empty body) is never taken for an empty folder.
+        static func parse(data: Data) -> [[String: Any]]? {
+            let parser = XMLParser(data: data)
+            let dav = DAVcollectionParser()
+            parser.delegate = dav
+            guard parser.parse(), dav.multistatus else { return nil }
+            return dav.response
+        }
+        
+        /// element name without its namespace prefix: servers may use any prefix, or the default namespace
+        func localName(_ name: String) -> String {
+            if let i = name.lastIndex(of: ":") {
+                return String(name[name.index(after: i)...])
+            }
+            return name
         }
         
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String : String] = [:]) {
-            switch elementName {
-            case let str where str.hasSuffix(":multistatus"):
-                print("start")
-            case let str where str.hasSuffix(":response"):
+            let name = localName(elementName)
+            switch name {
+            case "multistatus":
+                if curElement.isEmpty {
+                    multistatus = true
+                }
+            case "response":
                 response.append([:])
-            case let str where str.hasSuffix(":propstat"):
+            case "propstat":
                 curProp = [:]
-            case let str where str.hasSuffix(":prop"):
+            case "prop":
                 prop = [:]
-            case let str where str.hasSuffix(":resourcetype"):
+            case "resourcetype":
                 prop["resourcetype"] = ""
-            case let str where str.hasSuffix(":collection"):
-                prop["resourcetype"] = "collection"
+            case "collection":
+                if curElement.last == "resourcetype" {
+                    prop["resourcetype"] = "collection"
+                }
             default:
                 break
             }
-            curElement.append(elementName)
+            curElement.append(name)
         }
         
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            //print(string)
-            switch curElement.last {
-            case let str where str?.hasSuffix(":href") ?? false:
+            guard let name = curElement.last else { return }
+            switch name {
+            case "href":
+                // only the href of the response itself, not one inside a property
+                guard curElement.count >= 2, curElement[curElement.count-2] == "response", !response.isEmpty else { return }
                 response[response.count-1]["href"] = (response[response.count-1]["href"] as? String ?? "") + string
-            case let str where str?.hasSuffix(":status") ?? false:
-                curProp["status"] = string
-            case let str where str?.hasSuffix(":getlastmodified") ?? false:
-                prop["getlastmodified"] = string
-            case let str where str?.hasSuffix(":lastmodified") ?? false:
-                prop["lastmodified"] = string
-            case let str where str?.hasSuffix(":displayname") ?? false:
-                prop["displayname"] = (prop["displayname"] ?? "") + string
-            case let str where str?.hasSuffix(":getcontentlength") ?? false:
-                prop["getcontentlength"] = string
-            case let str where str?.hasSuffix(":creationdate") ?? false:
-                prop["creationdate"] = string
-            case let str where str?.hasSuffix(":Win32CreationTime") ?? false:
-                prop["Win32CreationTime"] = string
-            case let str where str?.hasSuffix(":Win32LastModifiedTime") ?? false:
-                prop["Win32LastModifiedTime"] = string
+            case "status":
+                guard curElement.count >= 2, curElement[curElement.count-2] == "propstat" else { return }
+                curProp["status"] = (curProp["status"] as? String ?? "") + string
+            case "getlastmodified", "lastmodified", "displayname", "getcontentlength", "creationdate", "Win32CreationTime", "Win32LastModifiedTime":
+                // the text of one element may come in several pieces
+                prop[name] = (prop[name] ?? "") + string
             default:
                 break
             }
         }
         
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-            switch elementName {
-            case let str where str.hasSuffix(":multistatus"):
-                print("end")
-            case let str where str.hasSuffix(":propstat"):
-                response[response.count-1]["propstat"] = curProp
-            case let str where str.hasSuffix(":prop"):
+            switch localName(elementName) {
+            case "propstat":
+                // a response may have several propstat (e.g. 200 for found properties, 404 for missing ones):
+                // keep the 200 one, so a later 404 propstat does not hide the found properties
+                let status = (curProp["status"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                // (a non-200 one is kept only while there is nothing else, for callers that check the status)
+                let ok = status.isEmpty || status.contains(" 200")
+                if !response.isEmpty, ok || response[response.count-1]["propstat"] == nil {
+                    response[response.count-1]["propstat"] = curProp
+                }
+            case "prop":
                 curProp["prop"] = prop
             default:
                 break
             }
             curElement = curElement.dropLast()
-        }
-        
-        func parserDidEndDocument(_ parser: XMLParser) {
-            print("parser End")
-            continuation?.resume(returning: response)
-        }
-        
-        func parser(_ parser: XMLParser, parseErrorOccurred parseError: Error) {
-            print(parseError.localizedDescription)
-            continuation?.resume(returning: nil)
         }
     }
 
@@ -438,16 +575,45 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 ].joined(separator: "\r\n")+"\r\n"
                 request.httpBody = reqStr.data(using: .utf8)
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request, delegate: self) else {
+                guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: self) else {
+                    // the challenge was given up: the same password would only be refused again
+                    if reauthRefused {
+                        throw RetryError.Failed
+                    }
                     throw RetryError.Retry
                 }
-                return await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
+                // only a 207 multistatus is a listing: an error page must not be taken for an empty folder
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 401 {
+                    reauthRefused = true
                 }
+                else if status == 207 {
+                    reauthRefused = false
+                }
+                else if status == 404 || status == 403 {
+                    // some servers (pCloud) do not ask again for a wrong password, and answer as if nothing was there.
+                    // The address the storage was added with did answer then: when it is refused too, it is the sign-in
+                    if path == "" {
+                        reauthRefused = true
+                    }
+                    else if (try? await checkServer(uri: accessURI())) == false {
+                        reauthRefused = true
+                    }
+                    if reauthRefused {
+                        os_log("%{public}@", log: log, type: .error, "listFolder(WebDAV:\(storageName ?? "")) the base address is refused")
+                    }
+                }
+                guard status == 207 else {
+                    os_log("%{public}@", log: log, type: .error, "listFolder(WebDAV:\(storageName ?? "")) status \(status)")
+                    if status == 429 || status >= 500 {
+                        throw RetryError.Retry
+                    }
+                    return nil
+                }
+                guard let result = DAVcollectionParser.parse(data: data) else {
+                    throw RetryError.Retry
+                }
+                return result
             })
         }
         catch {
@@ -517,7 +683,12 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                     throw RetryError.Retry
                 }
                 guard httpResponse.statusCode == 200 else {
-                    throw RetryError.Retry
+                    os_log("%{public}@", log: log, type: .error, "checkAcceptRange(WebDAV:\(storageName ?? "")) status \(httpResponse.statusCode)")
+                    // an answer about this file or the sign-in would only repeat
+                    if httpResponse.statusCode == 429 || httpResponse.statusCode >= 500 {
+                        throw RetryError.Retry
+                    }
+                    throw RetryError.Failed
                 }
                 guard let accept = httpResponse.allHeaderFields["Accept-Ranges"] as? String ?? httpResponse.allHeaderFields["accept-ranges"] as? String else {
                     acceptRange = false
@@ -527,7 +698,8 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
             }, semaphore: checkSemaphore, maxCall: 1)
         }
         catch {
-            acceptRange = false
+            // the server did not say: stay undecided, and ask again with the next read.
+            // (Deciding "no ranges" here would make every later read of this storage load whole files.)
             return
         }
     }
@@ -567,8 +739,24 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                     request.setValue("bytes=\(s)-\(s+length!-1)", forHTTPHeaderField: "Range")
                 }
                 
-                guard let (data, _) = try? await URLSession.shared.data(for: request, delegate: self) else {
+                guard let (answer, response) = try? await URLSession.shared.data(for: request, delegate: self) else {
                     throw RetryError.Retry
+                }
+                // the body of an error answer (not found, refused...) is not a part of the file
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 206 || status == 200 else {
+                    os_log("%{public}@", log: log, type: .error, "readFile(WebDAV:\(storageName ?? "")) status \(status)")
+                    if status == 429 || status >= 500 {
+                        throw RetryError.Retry
+                    }
+                    return nil
+                }
+                var data = answer
+                if status == 200, s > 0 || length != nil {
+                    // the range was ignored and this is the whole file: take the part
+                    guard s <= Int64(data.count) else { return nil }
+                    let end = length.map { min(Int(s + $0), data.count) } ?? data.count
+                    data = data.subdata(in: Int(s)..<end)
                 }
                 if let length, data.count != length {
                     throw RetryError.Retry
@@ -615,11 +803,22 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 do {
                     return try await withThrowingTaskGroup(of: Data?.self) { group in
                         group.addTask { [self] in
-                            guard let (data, _) = try? await URLSession.shared.data(for: request, delegate: self) else {
+                            guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: self) else {
                                 throw RetryError.Retry
+                            }
+                            // the body of an error answer (not found, refused...) is not the file:
+                            // it must not go to the cache, and is shorter than the part asked for
+                            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                            guard status == 200 else {
+                                os_log("%{public}@", log: self.log, type: .error, "readFile(WebDAV:\(self.storageName ?? "")) status \(status)")
+                                if status == 429 || status >= 500 {
+                                    throw RetryError.Retry
+                                }
+                                return nil
                             }
                             await CloudFactory.shared.cache.saveFile(storage: self.storageName!, id: fileId, data: data)
                             let s = Int(start ?? 0)
+                            guard s <= data.count else { return nil }
                             if let len = length, s+Int(len) < data.count {
                                 return data.subdata(in: s..<(s+Int(len)))
                             } else {
@@ -654,6 +853,9 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
             }
         } else {
             await checkAcceptRange(fileId: fileId)
+            guard acceptRange != nil else {
+                return nil
+            }
             return try await readFile(fileId: fileId, start: start, length: length)
         }
     }
@@ -713,13 +915,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data, _) = try await URLSession.shared.data(for: request2, delegate: self)
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data)
                 
                 if let item = result?.first, let id = item["href"] as? String {
                     let viewContext = CloudFactory.shared.data.backgroundContext
@@ -869,13 +1065,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data, _) = try await URLSession.shared.data(for: request2, delegate: self)
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data)
                 
                 if let item = result?.first, let id = item["href"] as? String {
                     let accessUriStr = await accessURI()
@@ -979,13 +1169,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data, _) = try await URLSession.shared.data(for: request2, delegate: self)
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data)
                 
                 if let item = result?.first, let id = item["href"] as? String {
                     let accessUriStr = await accessURI()
@@ -1057,13 +1241,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                     throw RetryError.Retry
                 }
                 
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data)
                 guard let result = result else { throw RetryError.Retry }
                 
                 let formatter = DateFormatter()
@@ -1122,13 +1300,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 guard let (data2, _) = try? await URLSession.shared.data(for: request2, delegate: self) else {
                     throw RetryError.Retry
                 }
-                let result2 = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data2)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result2 = DAVcollectionParser.parse(data: data2)
                 
                 guard let result2 = result2, let item2 = result2.first,
                       let propstat2 = item2["propstat"] as? [String: Any],
@@ -1137,13 +1309,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data3, _) = try await URLSession.shared.data(for: request, delegate: self)
-                let result3 = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data3)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result3 = DAVcollectionParser.parse(data: data3)
                 guard let result3 = result3 else { return nil }
                 
                 if let item = result3.first, let id = item["href"] as? String {
@@ -1229,13 +1395,7 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
                 }
                 
                 let (data2, _) = try await URLSession.shared.data(for: request2, delegate: self)
-                let result = await withCheckedContinuation { continuation in
-                    let parser: XMLParser? = XMLParser(data: data2)
-                    let dav = DAVcollectionParser()
-                    dav.continuation = continuation
-                    parser?.delegate = dav
-                    parser?.parse()
-                }
+                let result = DAVcollectionParser.parse(data: data2)
                 
                 if let item = result?.first, let id = item["href"] as? String {
                     let viewContext = CloudFactory.shared.data.backgroundContext

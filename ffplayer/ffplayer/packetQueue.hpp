@@ -9,6 +9,7 @@
 #ifndef packetQueue_hpp
 #define packetQueue_hpp
 
+
 #include <mutex>
 #include <deque>
 #include <condition_variable>
@@ -18,7 +19,6 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/imgutils.h>
 }
-
 
 class Player;
 
@@ -31,7 +31,7 @@ private:
     bool aborted = false;
 public:
     std::deque<AVPacket*> queue;
-    
+
     PacketQueue(Player *parent);
     ~PacketQueue();
     void AbortQueue();
@@ -46,16 +46,26 @@ public:
 class VideoPicture
 {
 public:
-    AVFrame bmp;
+    AVFrame *frame = nullptr;
     int width = -1, height = -1; /* source height & width */
-    bool allocated = false;
+    float aspect_ratio = 1;
     double pts = -1;
     int64_t serial = -1;
-    
-    VideoPicture(): bmp() { }
-    ~VideoPicture();
-    bool Allocate(int width, int height);
-    void free();
+
+    VideoPicture() {
+        frame = av_frame_alloc();
+    }
+    ~VideoPicture() {
+        if (frame) {
+            av_frame_free(&frame);
+        }
+    }
+    void free() {
+        if (frame) {
+            av_frame_unref(frame);
+        }
+        width = height = 0;
+    }
 };
 
 class SubtitlePicture
@@ -66,7 +76,7 @@ public:
     int subh;
     double pts;
     int64_t serial;
-    
+
     ~SubtitlePicture();
 };
 

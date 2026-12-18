@@ -1,11 +1,3 @@
-//
-//  player_base.hpp
-//  fftest
-//
-//  Created by rei8 on 2019/10/18.
-//  Copyright © 2019 lithium03. All rights reserved.
-//
-
 #ifndef player_base_hpp
 #define player_base_hpp
 
@@ -18,6 +10,7 @@ extern "C" {
 #include <libavutil/avstring.h>
 #include <libavutil/opt.h>
 #include <libavutil/bprint.h>
+#include <libavutil/display.h>
 #include <libavutil/avutil.h>
 #include <libswresample/swresample.h>
 #include <libavfilter/avfilter.h>
@@ -40,18 +33,18 @@ extern "C" {
 #include <cmath>
 
 #include "packetQueue.hpp"
-#include "player_param.h"
+#include "player_param.hpp"
 
 class Player {
 public:
     std::string     name;
     bool            quit = false;
     int             ret = -1;
-    
+
     bool            arib_to_text = false;
     double          playback_rate = 1.0;
     bool            loudnorm = true;
-    
+
     double          media_duration = 0;
     double          anchor_video_offset = 0;
     double          anchor_video_pts = std::nan("");
@@ -61,7 +54,7 @@ public:
     double          prev_sound_pts = std::nan("");
 
     AVFormatContext *pFormatCtx = NULL;
-    
+
     enum sync_source {
         sync_audio,
         sync_timer,
@@ -69,15 +62,15 @@ public:
     sync_source     sync_type = sync_audio;
     int64_t         master_clock_start = AV_NOPTS_VALUE;
     double          master_clock_offset = std::nan("");
-    
+
     int64_t         audio_last_call = AV_NOPTS_VALUE;
     double          audio_clock_base = std::nan("");
-    
+
     double          current_clock = 0;
-    
+
     bool            pause = false;
     void setPause(bool value);
-    
+
     typedef class AudioInfo {
     public:
         enum audio_eof_enum {
@@ -113,7 +106,7 @@ public:
         std::condition_variable cond_full;
         std::atomic_ullong read_idx;
         std::atomic_ullong write_idx;
-        
+
         AVChannelLayout ch_layout;
         int             sample_rate = 48000;
         int             buf_length = sample_rate * 1;
@@ -132,16 +125,15 @@ public:
     public:
         int             subtitleStream = -1;
         std::string     language;
-        AVStream        *subtitle_st = NULL;
         std::shared_ptr<AVCodecContext> subtitle_ctx;
         PacketQueue     subtitleq;
         SubtitlePictureQueue subpictq;
         int64_t         subpictq_active_serial = -1;
-        
+
         SubtitleInfo(Player *parent) : subtitleq(parent), subpictq(parent) {}
     } SubtitleInfo;
     SubtitleInfo subtitle;
-    
+
     typedef class VideoInfo {
     public:
         int             videoStream = -1;
@@ -149,32 +141,26 @@ public:
         AVStream        *video_st = NULL;
         std::shared_ptr<AVCodecContext> video_ctx;
         PacketQueue     videoq;
-        int64_t         video_current_pts_time = -1;
 
         bool            video_eof = false;
         bool            video_fin = false;
-        bool            video_only = false;
-        int             video_width = -1;
-        int             video_height = -1;
         int             video_srcwidth = -1;
         int             video_srcheight = -1;
         AVRational      video_SAR = {};
-        double          video_aspect = 1.0;
         bool            deinterlace = false;
 
         double          video_clock_start = std::nan("");
         double          video_clock = std::nan("");
-        
+
         VideoPicture    pictq[VIDEO_PICTURE_QUEUE_SIZE];
         int             pictq_size = 0, pictq_rindex = 0, pictq_windex = 0;
         int64_t         pictq_active_serial = -1;
-        bool            pict_seek_after = true;
         std::mutex      pictq_mutex;
         std::condition_variable pictq_cond;
 
         double          frame_last_pts = std::nan("");
-        double          frame_last_delay = 10e-3;
         double          frame_last_clock = std::nan("");
+        double          frame_last_tic = std::nan("");
         double          frame_pts_offset = 0;
         double          frame_prev_pts = std::nan("");
 
@@ -192,6 +178,7 @@ public:
         seek_type_prev,
     };
     seek_type       seek_req_type = seek_type_none;
+    int64_t         seek_done = AV_NOPTS_VALUE;
     int64_t         seek_pos = AV_NOPTS_VALUE;
 
     std::thread     parse_thread;
@@ -201,7 +188,7 @@ public:
     std::thread     display_thread;
 
     void *param = NULL;
-    
+
     Player();
 
     int stream_component_open(int stream_index);
@@ -214,23 +201,22 @@ public:
     VideoPicture *next_picture_queue();
     void video_display(VideoPicture *vp);
     void destory_pictures();
-    void destory_all_pictures();
 
     double get_master_clock();
     double get_duration();
 
     double load_sound(float *buffer, int num_packet);
     bool configure_audio_filters(AVFilterContext **filt_in, AVFilterContext **filt_out, AVFilterGraph *graph, const AudioInfo::AudioParams &audio_filter_src);
-    void clear_soundbufer();
-    
+    void clear_soundbuffer();
+
     void seek(int64_t pos, int64_t bytepos);
     void seek_chapter(int inc);
     void set_pause(bool pause_state);
     void stream_cycle_channel(int codec_type);
     void set_playback_rate(double rate);
-    
+
     void subtitle_display(VideoPicture *vp);
-    
+
     void Quit();
     bool IsQuit(bool pure = false);
     void Finalize();

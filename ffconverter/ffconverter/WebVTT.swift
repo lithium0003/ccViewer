@@ -8,26 +8,35 @@
 
 import Foundation
 
+// WebVTT subtitle playlist that follows the segments of the main TS stream.
+// The segment boundaries are decided by the main stream (video, or audio for sound only):
+// every time the main stream lists a segment [t1, t2), close_segment(t1:t2:) writes the
+// subtitle segment of the same range and lists it with the same duration.
+// A range without any cue becomes an empty WebVTT file (header only), which is valid in HLS.
 class WebVTTwriter {
     let dest_url: URL
-    let split_time: Double
     let time_hint: Double
-    var split_count = 0
-    var split_points: [Double] = [0]
-    var last_time: Double?
-    var outfile: OutputStream?
     var last_write_m3u8 = -1
-    var counter = 0
-    
+    var isFinished = false
+
+    struct Cue {
+        let start: Double
+        let end: Double
+        let text: String
+    }
+    // cues not yet written, or still shown after the last written segment
+    var cues: [Cue] = []
+    var segment_count = 0
+    var finalized = false
+
     let writeQueue = DispatchQueue(label: "write")
 
-    init(dest: URL, split_time: Double, time_hint: Double) {
+    init(dest: URL, time_hint: Double) {
         dest_url = dest
-        self.split_time = split_time
         self.time_hint = time_hint
     }
 
-    func write_m3u8() {
+    func write_m3u8(duration: Double) {
         let m3u8file = OutputStream(url: dest_url.appendingPathComponent("stream.m3u8"), append: last_write_m3u8 < 0 ? false : true)
         m3u8file?.open()
         defer {
@@ -45,13 +54,8 @@ class WebVTTwriter {
             m3u8file?.write(data, maxLength: data.count)
             last_write_m3u8 = 0
         }
-        guard split_points.count > last_write_m3u8+1 else {
-            return
-        }
-        let t1 = split_points[last_write_m3u8]
-        let t2 = split_points[last_write_m3u8+1]
         let entry = [
-            "#EXTINF:\(String(format: "%.8f", max(1, t2-t1))),",
+            "#EXTINF:\(String(format: "%.5f", duration)),",
             String(format: "stream%08d.vtt", last_write_m3u8),
             ].joined(separator: "\r\n")+"\r\n"
         let data = Array(entry.utf8)
@@ -59,73 +63,57 @@ class WebVTTwriter {
         last_write_m3u8 += 1
     }
 
-    func write_callback(data: Data) {
-        if outfile == nil {
-            outfile = OutputStream(url: dest_url.appendingPathComponent(String(format: "stream%08d.vtt", split_count)), append: false)
-            outfile?.open()
-            initial_write()
+    func write_segment(t1: Double, t2: Double) {
+        // a cue goes to every segment it overlaps.
+        // A cue that arrived late (it starts before t1) goes to the current segment.
+        let selected = cues.filter { $0.start < t2 }
+        // keep the cues that continue into the next segments
+        cues = cues.filter { $0.end > t2 }
+
+        var content = "WEBVTT\r\n\r\n"
+        for cue in selected {
+            content += "\(convert_timestamp(t: cue.start)) --> \(convert_timestamp(t: cue.end))\r\n" + cue.text + "\r\n\r\n"
         }
-        if let outfile = outfile {
-            let buffer = [UInt8](data)
-            let _ = outfile.write(buffer, maxLength: buffer.count)
-        }
+        let outfile = OutputStream(url: dest_url.appendingPathComponent(String(format: "stream%08d.vtt", segment_count)), append: false)
+        outfile?.open()
+        let data = Array(content.utf8)
+        outfile?.write(data, maxLength: data.count)
+        outfile?.close()
+        segment_count += 1
+        write_m3u8(duration: t2 - t1)
     }
 
-    func do_split(t: Double) {
-        if let outfile = outfile {
-            outfile.close()
-            self.outfile = nil
-            split_count += 1
-            split_points += [t]
-            last_time = t
+    // called when the main stream lists its segment [t1, t2)
+    func close_segment(t1: Double, t2: Double) {
+        writeQueue.async {
+            if self.finalized { return }
+            self.write_segment(t1: t1, t2: t2)
         }
-        print(split_count)
-        outfile = OutputStream(url: dest_url.appendingPathComponent(String(format: "stream%08d.vtt", split_count)), append: false)
-        outfile?.open()
-        write_m3u8()
-        initial_write()
     }
 
     func finalize() {
-        if let outfile = outfile {
-            outfile.close()
-            self.outfile = nil
-            split_count += 1
-            split_points += [last_time ?? 0]
-        }
-        write_m3u8()
-        
-        let m3u8file = OutputStream(url: dest_url.appendingPathComponent("stream.m3u8"), append: last_write_m3u8 < 0 ? false : true)
-        m3u8file?.open()
-        defer {
-            m3u8file?.close()
-        }
-        let entry = [
-            "#EXT-X-ENDLIST",
-            ].joined(separator: "\r\n")+"\r\n"
-        let data = Array(entry.utf8)
-        m3u8file?.write(data, maxLength: data.count)
-    }
-
-    func can_split(st: Double, et: Double) {
-        if et - split_points.last! <= split_time {
-            return
-        }
-        if st - split_points.last! > split_time {
-            while st - split_points.last! > split_time {
-                do_split(t: split_points.last!+split_time)
+        writeQueue.sync {
+            if finalized { return }
+            finalized = true
+            if last_write_m3u8 < 0 {
+                // the main stream listed nothing: put every cue into one segment
+                let end = max(1, cues.map(\.end).max() ?? 0)
+                write_segment(t1: 0, t2: end)
             }
-        }
-        if et - split_points.last! > split_time {
-            do_split(t: st)
+            let m3u8file = OutputStream(url: dest_url.appendingPathComponent("stream.m3u8"), append: true)
+            m3u8file?.open()
+            defer {
+                m3u8file?.close()
+            }
+            let entry = [
+                "#EXT-X-ENDLIST",
+                ].joined(separator: "\r\n")+"\r\n"
+            let data = Array(entry.utf8)
+            m3u8file?.write(data, maxLength: data.count)
+            isFinished = true
         }
     }
 
-    func initial_write() {
-        let header = "WEBVTT\r\n\r\n\r\n"
-        write_callback(data: header.data(using: .utf8)!)
-    }
-    
     func convert_timestamp(t: Double) -> String {
         let hour = Int(t / 3600)
         let min = Int((t - Double(hour) * 3600) / 60)
@@ -133,30 +121,19 @@ class WebVTTwriter {
         let msec = Int((t - Double(hour * 3600 + min * 60 + sec)) * 1000)
         return String(format: "%02d:%02d:%02d.%03d", hour, min, sec, msec)
     }
-    
+
     func sanitize_str(str: String) -> String {
         var str2 = str.replacingOccurrences(of: "&", with: "＆")
         str2 = str2.replacingOccurrences(of: "<", with: "＜")
         str2 = str2.replacingOccurrences(of: ">", with: "＞")
         return str2
     }
-    
-    func split_check(pts: Double) {
-        writeQueue.async {
-            if pts - self.split_points.last! > self.split_time {
-                self.do_split(t: pts)
-            }
-        }
-    }
-    
+
     func write_text(caption: String, pts_start: Double, pts_end: Double) {
         if caption.filter({ !$0.isWhitespace }).isEmpty { return }
         writeQueue.async {
-            self.can_split(st: pts_start, et: pts_end)
-            
-            let content = "\(self.convert_timestamp(t: pts_start)) --> \(self.convert_timestamp(t: pts_end))\r\n" +
-            self.sanitize_str(str: caption) + "\r\n\r\n"
-            self.write_callback(data: content.data(using: .utf8)!)
+            if self.finalized { return }
+            self.cues.append(Cue(start: pts_start, end: pts_end, text: self.sanitize_str(str: caption)))
         }
     }
 }

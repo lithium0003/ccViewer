@@ -210,17 +210,23 @@ public class CryptGocryptfs: ChildStorage {
     }
 
     class func CalcEncryptedSize(org_size: Int64) -> Int64 {
+        // an empty file has no header either
         if org_size < 1 {
-            return fileHeaderSize
+            return 0
         }
         
-        let chunk_num = org_size / blockDataSize
-        let last_chunk_size = org_size % blockDataSize
+        // the last block holds 1...blockDataSize bytes: no empty block when the size is a multiple of it
+        let chunk_num = (org_size - 1) / blockDataSize
+        let last_chunk_size = (org_size - 1) % blockDataSize + 1
     
         return fileHeaderSize + chunkSize * chunk_num + (blockNonceSize + blockTagSize + last_chunk_size)
     }
 
     class func CalcDecryptedSize(crypt_size: Int64) -> Int64 {
+        // an empty file is 0 bytes, without a header
+        if crypt_size == 0 {
+            return 0
+        }
         let size = crypt_size - fileHeaderSize
         if size <= 0 {
             return size
@@ -397,7 +403,7 @@ public class CryptGocryptfs: ChildStorage {
                         if rawName.hasSuffix(".name") {
                             guard let nameData = try? await bs.read(fileId: id) else { continue }
                             let longRawName = String(rawName.dropLast(5))
-                            guard let longid = longMap[longRawName], let bodyitem = await CloudFactory.shared.data.getData(storage: baseRootFileId, fileId: longid) else { continue }
+                            guard let longid = longMap[longRawName], let bodyitem = await CloudFactory.shared.data.getData(storage: baseRootStorage, fileId: longid) else { continue }
                             
                             let finalName = decryptFileName(cipherData: nameData, diriv: dirIV) ?? (bodyitem.name ?? "")
                             processedItems.append((id: longid, name: finalName, item: bodyitem))
@@ -1151,19 +1157,31 @@ public class CryptGocryptfs: ChildStorage {
         let fixFromParentId = fromParentId == "" ? baseRootFileId : fromParentId
         let fixToParentId = toParentId == "" ? baseRootFileId : toParentId
         let fromitems = await CloudFactory.shared.data.listData(storage: baseStorage, parentID: fixFromParentId)
-        let toitems = await CloudFactory.shared.data.listData(storage: baseStorage, parentID: fixToParentId)
+        
+        // The name is encrypted with the diriv of its folder, so it must be encrypted again for the destination.
+        // Get that diriv before moving: a file moved without its new name could not be decrypted there,
+        // and would disappear from the listing.
+        var dirIV: [UInt8]? = nil
+        if name_encryption {
+            var toitems = await CloudFactory.shared.data.listData(storage: baseStorage, parentID: fixToParentId)
+            if !toitems.contains(where: { $0.name == "gocryptfs.diriv" }) {
+                // the destination has not been listed here yet
+                await bs.list(fileId: fixToParentId)
+                toitems = await CloudFactory.shared.data.listData(storage: baseStorage, parentID: fixToParentId)
+            }
+            guard let dirivItem = toitems.first(where: { $0.name == "gocryptfs.diriv" }), let dirivId = dirivItem.id,
+                  let diriv = try? await bs.read(fileId: dirivId), diriv.count == 16 else {
+                return nil
+            }
+            dirIV = Array(diriv)
+        }
         
         var ret = await bs.move(fileId: baseId, fromParent: fixFromParentId, toParent: fixToParentId)
         if ret == nil {
             return nil
         }
         
-        if name_encryption, let dirivItem = toitems.first(where: { $0.name == "gocryptfs.diriv" }), let dirivId = dirivItem.id {
-            guard let diriv = try? await bs.read(fileId: dirivId) else {
-                return nil
-            }
-            let dirIV = Array(diriv)
-            
+        if let dirIV {
             guard let encryptedName = encryptFileName(clearString: orgname, diriv: dirIV) else {
                 return nil
             }
@@ -1420,7 +1438,7 @@ public class CryptGocryptfs: ChildStorage {
         var blockNumber: UInt64 = 0
         var len = 0
         repeat {
-            len = input.read(&buffer, maxLength: buffer.count)
+            len = input.readFully(&buffer, maxLength: buffer.count)
             if len < 0 {
                 print(input.streamError ?? "")
                 return nil
@@ -1510,12 +1528,14 @@ public class RemoteCryptGocryptfsStream: SlotStream {
             await super.fillHeader()
             return
         }
-        if !CryptGocryptfs.fileHeaderVersion.elementsEqual(data.prefix(CryptGocryptfs.fileHeaderVersion.count)) {
+        guard data.count >= CryptGocryptfs.fileHeaderVersion.count + fileID.count,
+              CryptGocryptfs.fileHeaderVersion.elementsEqual(data.prefix(CryptGocryptfs.fileHeaderVersion.count)) else {
             print("error on header check")
-            await super.fillHeader()
             await setError()
+            await super.fillHeader()
+            return
         }
-        fileID.replaceSubrange(0..<fileID.count, with: data.dropFirst(CryptGocryptfs.fileHeaderVersion.count))
+        fileID.replaceSubrange(0..<fileID.count, with: data.dropFirst(CryptGocryptfs.fileHeaderVersion.count).prefix(fileID.count))
         await super.fillHeader()
     }
     

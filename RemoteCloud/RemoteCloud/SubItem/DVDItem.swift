@@ -106,15 +106,15 @@ public class DVDRemoteItem: RemoteSubItem {
         
         let stream = await item.open()
         guard let data = try? await stream.read() else {
-            return nil
+            return item
         }
         let magic = data.prefix(12)
         guard String(data: magic, encoding: .ascii) == "DVDVIDEO-VMG" else {
-            return nil
+            return item
         }
         guard data.count >= 0x00C4 + 4 else {
             print("Error: IFO file is too short or corrupted.")
-            return nil
+            return item
         }
         let tt_srpt_sec = data.withUnsafeBytes { buffer in
             buffer.load(fromByteOffset: 0x00C4, as: UInt32.self).bigEndian
@@ -122,7 +122,7 @@ public class DVDRemoteItem: RemoteSubItem {
         let tt_srpt_offset = Int(tt_srpt_sec) * 2048
         guard data.count >= tt_srpt_offset + 2 else {
             print("Error: IFO file is too short or corrupted.")
-            return nil
+            return item
         }
         let title_count = data.withUnsafeBytes { buffer in
             buffer.load(fromByteOffset: tt_srpt_offset, as: UInt16.self).bigEndian
