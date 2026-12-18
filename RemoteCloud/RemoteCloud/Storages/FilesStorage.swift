@@ -23,7 +23,8 @@ struct FileStorageSelectUIView: View {
     @State private var opened = false
     
     var body: some View {
-        Color.clear
+        ProgressView("Connecting...")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.folder]) { result in
                 opened = true
                 switch result {
