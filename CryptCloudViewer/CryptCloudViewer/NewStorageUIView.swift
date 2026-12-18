@@ -27,7 +27,6 @@ private var providerGroups: [ProviderGroup] { [
     ProviderGroup(title: "Cloud accounts", footer: nil, services: [.DropBox, .GoogleDrive, .OneDrive, .pCloud, .Drime, .Filen]),
     ProviderGroup(title: "Servers", footer: nil, services: [.WebDAV, .Samba, .S3, .sftp]),
     ProviderGroup(title: "Files", footer: nil, services: [.Files]),
-    ProviderGroup(title: "Encrypted folder", footer: "Opens an encrypted folder stored in a location you already added.", services: [.CryptCarotDAV, .CryptRclone, .Cryptomator, .CryptGocryptfs]),
 ] }
 
 private func providerSubtitle(_ service: CloudStorages) -> LocalizedStringKey {
@@ -44,20 +43,13 @@ private func providerSubtitle(_ service: CloudStorages) -> LocalizedStringKey {
         "Connect to an SFTP server."
     case .Files:
         "Use a folder from the Files app."
-    case .CryptCarotDAV:
-        "Open a CarotDAV encrypted folder."
-    case .CryptRclone:
-        "Open an rclone crypt folder."
-    case .Cryptomator:
-        "Open a Cryptomator vault."
-    case .CryptGocryptfs:
-        "Open a gocryptfs folder."
-    case .Local:
+    // encrypted folders open through EncryptedFolderSetupUIView
+    case .CryptCarotDAV, .CryptRclone, .Cryptomator, .CryptGocryptfs, .Local:
         ""
     }
 }
 
-private func validationMessage(_ error: LocationNameError) -> LocalizedStringKey {
+func validationMessage(_ error: LocationNameError) -> LocalizedStringKey {
     switch error {
     case .empty:
         "Enter a name for this location."
@@ -71,7 +63,11 @@ private func validationMessage(_ error: LocationNameError) -> LocalizedStringKey
 struct NewStorageUIView: View {
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Binding var env: UserEnvObject
+    /// Set while connecting the location an encrypted folder lives in: gets the new location's name instead of opening it.
+    var onConnected: ((String) -> Void)? = nil
     @ScaledMetric private var iconSize: CGFloat = 32
+
+    private var route: HomePath { onConnected == nil ? .storage : .connectBacking }
 
     @State var phase = AddLocationPhase.choosingProvider
     @State var name = ""
@@ -97,10 +93,8 @@ struct NewStorageUIView: View {
         }
         .onDisappear {
             guard let created, !pass else { return }
-            for p in env.path {
-                if case .storage = p {
-                    return
-                }
+            if env.path.contains(route) {
+                return
             }
             attempt = nil
             Task {
@@ -128,6 +122,31 @@ struct NewStorageUIView: View {
                     if let footer = group.footer {
                         Text(footer)
                     }
+                }
+            }
+            if onConnected == nil {
+                Section {
+                    NavigationLink(value: HomePath.encryptedFolder) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "lock.rectangle.stack")
+                                .font(.title2)
+                                .frame(width: iconSize, height: iconSize)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Open encrypted folder")
+                                    .font(.body)
+                                Text("CarotDAV, CryptRclone, Cryptomator or gocryptfs")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        .accessibilityElement(children: .combine)
+                    }
+                } header: {
+                    Text("Encrypted folder")
+                } footer: {
+                    Text("Opens an encrypted folder stored in a location you already added.")
                 }
             }
         }
@@ -286,7 +305,14 @@ struct NewStorageUIView: View {
                 pass = true
                 created = nil
                 attempt = nil
-                env.path = [HomePath.items(storage: tagname, fileid: "")]
+                if let onConnected {
+                    if let index = env.path.lastIndex(of: route) {
+                        env.path.removeSubrange(index...)
+                    }
+                    onConnected(tagname)
+                } else {
+                    env.path = [HomePath.items(storage: tagname, fileid: "")]
+                }
                 return
             }
             let message = await newitem.lastAuthErrorMessage()
@@ -294,10 +320,7 @@ struct NewStorageUIView: View {
             attempt = nil
             await CloudFactory.shared.cleanupUnfinishedSetup(tagname: tagname, instance: newitem)
             existingNames = await CloudFactory.shared.storages()
-            while let last = env.path.last {
-                if case .storage = last {
-                    break
-                }
+            while let last = env.path.last, last != route {
                 env.path.removeLast()
             }
             phase = .failed(service, message ?? String(localized: "Connection was canceled or could not be completed. Check your details and try again."))

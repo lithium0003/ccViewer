@@ -43,6 +43,8 @@ internal import AuthenticationServices
     }
     var continuation: CheckedContinuation<Bool, Never>?
     var authView: (any View)?
+    /// A location connected for an encrypted folder setup, picked up by EncryptedFolderSetupUIView
+    var connectedLocation: String?
 }
 
 struct AuthProxyView: View {
@@ -71,6 +73,8 @@ enum HomePath: Hashable {
     case setting
     case select(storage: String, fileid: String)
     case storage
+    case encryptedFolder
+    case connectBacking
     case manageLocations
     case auth
     case playlist(name: String)
@@ -96,6 +100,10 @@ enum HomePath: Hashable {
             "\(storage):\(fileid)"
         case .storage:
             "Storages"
+        case .encryptedFolder:
+            "Open encrypted folder"
+        case .connectBacking:
+            "Connect a new location"
         case .manageLocations:
             "Manage locations"
         case .auth:
@@ -128,6 +136,10 @@ enum HomePath: Hashable {
             SelectItemsUIView(storage: storage, fileid: fileid, env: env)
         case .storage:
             NewStorageUIView(env: env)
+        case .encryptedFolder:
+            EncryptedFolderSetupUIView(env: env)
+        case .connectBacking:
+            NewStorageUIView(env: env, onConnected: { env.wrappedValue.connectedLocation = $0 })
         case .manageLocations:
             ManageLocationsUIView(locations: locations)
         case .auth:
