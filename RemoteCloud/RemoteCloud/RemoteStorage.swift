@@ -581,6 +581,11 @@ public class CloudFactory {
     public func storages() async -> [String] {
         return await [String](storageList.get().keys).sorted()
     }
+
+    /// Locations that can hold a folder: an encrypted folder whose setup did not finish has no folder yet, so it never backs another.
+    public func selectableStorages() async -> [String: RemoteStorage] {
+        await storageList.get().filter { ($0.value as? ChildStorage)?.disconnectBackingState() != .unfinishedSetup }
+    }
     
     private func disconnectSnapshot() async -> DisconnectRegistrySnapshot {
         var entries: [String: DisconnectRegistryEntry] = [:]
