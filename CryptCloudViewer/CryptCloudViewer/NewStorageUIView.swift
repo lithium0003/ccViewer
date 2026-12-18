@@ -26,7 +26,8 @@ struct NewStorageUIView: View {
         }
     }
     @State var pass = false
-    @State var start = false
+    /// The storage this view created, removed again unless its setup finishes
+    @State var created: (name: String, storage: RemoteStorage)?
 
     var body: some View {
         VStack {
@@ -65,10 +66,11 @@ struct NewStorageUIView: View {
                                             }
                                             return
                                         }
-                                        guard let newitem = await CloudFactory.shared.newStorage(service: remote, tagname: name) else {
+                                        let tagname = name
+                                        guard let newitem = await CloudFactory.shared.newStorage(service: remote, tagname: tagname) else {
                                             return
                                         }
-                                        start = true
+                                        created = (tagname, newitem)
                                         env.storage = nil
                                         env.fileid = nil
                                         env.authView = nil
@@ -95,7 +97,8 @@ struct NewStorageUIView: View {
                                             env.path.removeAll()
                                         }
                                         else {
-                                            await CloudFactory.shared.delStorage(tagname: name)
+                                            created = nil
+                                            await CloudFactory.shared.cleanupUnfinishedSetup(tagname: tagname, instance: newitem)
                                             while let last = env.path.last {
                                                 if case .storage = last {
                                                     break
@@ -113,15 +116,14 @@ struct NewStorageUIView: View {
             Spacer()
         }
         .onDisappear {
-            guard start else { return }
-            if pass { return }
+            guard let created, !pass else { return }
             for p in env.path {
                 if case .storage = p {
                     return
                 }
             }
             Task {
-                await CloudFactory.shared.delStorage(tagname: name)
+                await CloudFactory.shared.cleanupUnfinishedSetup(tagname: created.name, instance: created.storage)
             }
         }
     }

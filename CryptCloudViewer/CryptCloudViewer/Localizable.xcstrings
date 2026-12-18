@@ -1747,6 +1747,182 @@
           }
         }
       }
+    },
+    "Disconnect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続を解除"
+          }
+        }
+      }
+    },
+    "Disconnect %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@の接続を解除"
+          }
+        }
+      }
+    },
+    "Unable to disconnect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to disconnect"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続を解除できません"
+          }
+        }
+      }
+    },
+    "Disconnect %@ from this device?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect %@ from this device?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスから%@の接続を解除しますか？"
+          }
+        }
+      }
+    },
+    "These encrypted connections are made on it and will also be disconnected:" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These encrypted connections are made on it and will also be disconnected:"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の暗号化された接続はこの接続上に作成されているため、同時に接続が解除されます："
+          }
+        }
+      }
+    },
+    "Disconnecting removes the connection and its saved sign-in from this device. Files on the remote storage are not deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnecting removes the connection and its saved sign-in from this device. Files on the remote storage are not deleted."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続を解除すると、この接続と保存されたサインイン情報がこのデバイスから削除されます。リモートストレージ上のファイルは削除されません。"
+          }
+        }
+      }
+    },
+    "Local can't be disconnected." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local can't be disconnected."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Localの接続は解除できません。"
+          }
+        }
+      }
+    },
+    "%@ is no longer connected." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is no longer connected."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はすでに接続されていません。"
+          }
+        }
+      }
+    },
+    "The encrypted connections %@ could not be read, so it is unknown which connections depend on this one. Nothing was disconnected. Try again when the device is unlocked." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The encrypted connections %@ could not be read, so it is unknown which connections depend on this one. Nothing was disconnected. Try again when the device is unlocked."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化された接続 %@ を読み取れなかったため、この接続に依存する接続を特定できません。接続は解除されていません。デバイスのロックを解除してから、もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "Connections changed before disconnecting. Nothing was disconnected. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connections changed before disconnecting. Nothing was disconnected. Try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続の解除前に接続が変更されました。接続は解除されていません。もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "The saved list of connections could not be updated for %@. They may appear again after the app restarts; disconnect them again then." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The saved list of connections could not be updated for %@. They may appear again after the app restarts; disconnect them again then."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ について、保存された接続の一覧を更新できませんでした。アプリの再起動後に再び表示される場合があります。その場合は、もう一度接続を解除してください。"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

@@ -186,8 +186,12 @@ struct MainUIView: View {
                             }
                             .swipeActions {
                                 if !LocationPreferences.isLocal(name) {
-                                    Button("Delete", role: .destructive) {
-                                        locations.showActions(for: name)
+                                    Button("Disconnect", role: .destructive) {
+                                        locations.requestDisconnect(for: name)
+                                    }
+                                    .disabled(locations.isSaving)
+                                    Button("Hide") {
+                                        locations.setVisible(name, false)
                                     }
                                     .disabled(locations.isSaving)
                                 }

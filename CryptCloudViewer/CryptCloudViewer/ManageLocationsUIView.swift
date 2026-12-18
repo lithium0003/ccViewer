@@ -24,14 +24,14 @@ struct ManageLocationsUIView: View {
                                 }
                                 .accessibilityHint(Text("Show or hide this location in Browse."))
                                 .disabled(locations.isSaving || locations.isLoading)
-                                Button {
-                                    locations.showActions(for: name)
+                                Button(role: .destructive) {
+                                    locations.requestDisconnect(for: name)
                                 } label: {
-                                    Label("Manage", systemImage: "ellipsis.circle")
+                                    Label("Disconnect", systemImage: "xmark.circle")
                                         .frame(minWidth: 44, minHeight: 44)
                                 }
                                 .buttonStyle(.borderless)
-                                .accessibilityLabel(Text("Manage \(name)"))
+                                .accessibilityLabel(Text("Disconnect \(name)"))
                                 .disabled(locations.isSaving)
                             }
                         }

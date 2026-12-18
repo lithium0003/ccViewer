@@ -273,6 +273,16 @@ public class NetworkStorage: RemoteStorageBase {
         return cache_accountId
     }
     
+    /// false while another registered storage of this service may hold a grant of the same account.
+    func mayRevokeRemoteToken() async -> Bool {
+        var peers: [(service: CloudStorages, accountId: String?)] = []
+        for (_, storage) in await CloudFactory.shared.storageList.get() {
+            guard let other = storage as? NetworkStorage, other !== self else { continue }
+            peers.append((other.getStorageType(), await other.savedAccountId()))
+        }
+        return shouldRevokeRemoteToken(provider: getStorageType(), accountId: await savedAccountId(), survivingPeers: peers)
+    }
+
     func saveAccountId(_ id: String) async {
         guard let name = storageName, id != "" else { return }
         cache_accountId = id
