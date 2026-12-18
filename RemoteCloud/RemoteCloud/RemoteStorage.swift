@@ -56,6 +56,8 @@ public protocol RemoteStorage {
     /// - a sign-in to another account or server is refused (.differentAccount),
     /// - the storage stays registered, whatever the result.
     func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult
+    /// Why the last sign-in failed, to show the user. nil when unknown or the user closed it.
+    func lastAuthErrorMessage() async -> String?
 }
 
 public enum ReauthResult: Sendable {
@@ -566,6 +568,18 @@ public class CloudFactory {
         return await storageList.get()[tagname]
     }
     
+    /// Registers a new storage, never handing back an existing one: a failed setup then cleans up only what it made.
+    public func createNewStorage(service: CloudStorages, tagname: String) async throws -> RemoteStorage {
+        await initializationTask?.value
+        return try await mutationGate.run {
+            let name = try validateLocationName(tagname, existingNames: Array(await storageList.get().keys)).get()
+            let storage = await CloudFactory.createInstance(service: service, tagname: name)
+            await storageList.add(name, storage)
+            await storageMembershipDidChange()
+            return storage
+        }
+    }
+
     public func storages() async -> [String] {
         return await [String](storageList.get().keys).sorted()
     }
@@ -850,6 +864,10 @@ public class RemoteStorageBase: NSObject, RemoteStorage {
     
     public func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
         .failed("This storage cannot sign in again.")
+    }
+
+    public func lastAuthErrorMessage() async -> String? {
+        nil
     }
     
     @discardableResult

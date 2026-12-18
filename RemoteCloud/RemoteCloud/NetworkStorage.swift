@@ -22,7 +22,8 @@ struct WebLoginView: View {
     let authContinuation: CheckedContinuation<Bool, Never>
 
     var body: some View {
-        Color.clear
+        ProgressView("Connecting...")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task {
                 try? await Task.sleep(for: .seconds(1))
                 do {
@@ -257,6 +258,10 @@ public class NetworkStorage: RemoteStorageBase {
     var forceSignIn = false
     /// Why the last sign-in did not work. nil when the user just closed it.
     var lastAuthError: String?
+
+    public override func lastAuthErrorMessage() async -> String? {
+        lastAuthError
+    }
     /// The last sign-in was to another account than the one of this storage.
     var signedInDifferentAccount = false
     
