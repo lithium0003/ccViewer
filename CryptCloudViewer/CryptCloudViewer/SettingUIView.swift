@@ -24,6 +24,7 @@ struct SettingUIView: View {
 
     @State var password = ""
     @State var allowDeviceAuth = true
+    @State private var showingHelp = false
     @State var uploadInBackground = UserDefaults.standard.bool(forKey: "uploadInBackground")
     @State var downloadInBackground = UserDefaults.standard.bool(forKey: "downloadInBackground")
     @State var castInBackground = UserDefaults.standard.bool(forKey: "castInBackground")
@@ -230,13 +231,12 @@ struct SettingUIView: View {
             
             Section {
                 Button {
-                    UserDefaults.standard.set(false, forKey: "tutorial")
-                    UserStateObject.shared.tutorial = false
+                    showingHelp = true
                 } label: {
-                    Text("Show again")
+                    Label("How to use", systemImage: "questionmark.circle")
                 }
             } header: {
-                Text("Tutorial")
+                Text("Help")
             }
 
             Section {
@@ -673,6 +673,9 @@ struct SettingUIView: View {
             stopDurationHour = stopDuration / 3600
             stopDurationMin = (stopDuration % 3600) / 60
             stopDurationSec = stopDuration % 60
+        }
+        .sheet(isPresented: $showingHelp) {
+            TutorialUIView()
         }
         .task {
             try? await Task.sleep(for: .milliseconds(500))
