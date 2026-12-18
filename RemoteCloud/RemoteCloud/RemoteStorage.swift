@@ -444,8 +444,6 @@ public class CloudFactory {
             return "Dropbox"
         case .CryptCarotDAV:
             return "CarotDAV"
-        case .CryptRclone:
-            return "rclone"
         case .sftp:
             return "SFTP"
         case .Samba:
