@@ -188,9 +188,12 @@ struct SelectItemsUIView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(role: .cancel) {
+                            let continuation = env.continuation
+                            env.continuation = nil
                             while let last = env.path.last, case .select(_, _) = last {
                                 env.path.removeLast()
                             }
+                            continuation?.resume(returning: false)
                         } label: {
                             Image(systemName: "xmark")
                         }

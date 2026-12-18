@@ -18,6 +18,16 @@ internal import AuthenticationServices
     var fileid: String?
     var path = [HomePath]() {
         didSet {
+            // leaving the item selection without confirming it (back swipe, pop) is a cancel
+            if case .select(_, _) = oldValue.last, storage == nil, fileid == nil, let cont = continuation {
+                if let last = path.last, case .select(_, _) = last {
+                    // pass
+                } else {
+                    continuation = nil
+                    cont.resume(returning: false)
+                    return
+                }
+            }
             if let last = path.last {
                 if case .select(_, _) = last {
                     // pass
