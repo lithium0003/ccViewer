@@ -15,13 +15,15 @@ struct LocationDetails: Identifiable {
     @Published private(set) var isLoading = true
     @Published private(set) var isSaving = false
     @Published var showingSaveError = false
-    @Published var selectedLocation: String?
-    @Published var showingActions = false
+    @Published private(set) var pendingDisconnectPlan: DisconnectPlan?
+    @Published private(set) var disconnectErrorMessage: String?
+    @Published var showingDisconnectError = false
 
     private var subscription: AnyCancellable?
     private var mutation: Task<Void, Never>?
     private var pendingMutations = 0
     private var refreshVersion = 0
+    private var disconnectRequest = 0
 
     init() {
         subscription = CloudFactory.shared.subject
@@ -83,20 +85,60 @@ struct LocationDetails: Identifiable {
         perform { try await CloudFactory.shared.setLocationOrder(order) }
     }
 
-    func showActions(for name: String) {
+    func requestDisconnect(for name: String) {
         guard !LocationPreferences.isLocal(name) else { return }
-        selectedLocation = name
-        showingActions = true
+        disconnectRequest += 1
+        let request = disconnectRequest
+        Task {
+            do {
+                let plan = try await CloudFactory.shared.planDisconnect(name: name)
+                guard request == disconnectRequest else { return }
+                pendingDisconnectPlan = plan
+            } catch {
+                guard request == disconnectRequest else { return }
+                showDisconnectError(error as? DisconnectPreflightError ?? .registryChanged)
+            }
+        }
     }
 
-    func logoutSelected() {
-        guard let name = selectedLocation, !LocationPreferences.isLocal(name) else { return }
-        perform { await CloudFactory.shared.delStorage(tagname: name) }
+    /// Also drops a preview still being prepared, so it never shows up after Cancel.
+    func cancelDisconnect() {
+        disconnectRequest += 1
+        pendingDisconnectPlan = nil
     }
 
-    func hideSelected() {
-        guard let name = selectedLocation else { return }
-        setVisible(name, false)
+    func confirmDisconnect() {
+        guard let plan = pendingDisconnectPlan else { return }
+        cancelDisconnect()
+        perform {
+            let outcome = await CloudFactory.shared.executeDisconnect(plan)
+            switch outcome {
+            case .completed:
+                break
+            case .rejected(let error):
+                self.showDisconnectError(error)
+            case .partialFailure(_, let failed):
+                self.showDisconnectMessage(String(localized: "The saved list of connections could not be updated for \(ListFormatter.localizedString(byJoining: failed)). They may appear again after the app restarts; disconnect them again then."))
+            }
+        }
+    }
+
+    private func showDisconnectError(_ error: DisconnectPreflightError) {
+        switch error {
+        case .protectedLocal:
+            showDisconnectMessage(String(localized: "Local can't be disconnected."))
+        case .notFound(let name):
+            showDisconnectMessage(String(localized: "\(name) is no longer connected."))
+        case .unreadableMetadata(let names):
+            showDisconnectMessage(String(localized: "The encrypted connections \(ListFormatter.localizedString(byJoining: names)) could not be read, so it is unknown which connections depend on this one. Nothing was disconnected. Try again when the device is unlocked."))
+        case .registryChanged:
+            showDisconnectMessage(String(localized: "Connections changed before disconnecting. Nothing was disconnected. Try again."))
+        }
+    }
+
+    private func showDisconnectMessage(_ message: String) {
+        disconnectErrorMessage = message
+        showingDisconnectError = true
     }
 }
 
@@ -141,12 +183,16 @@ struct LocationAlerts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Delete", isPresented: $locations.showingActions) {
-                Button("Logout", role: .destructive) { locations.logoutSelected() }
-                Button("Hide") { locations.hideSelected() }
-                Button("Cancel", role: .cancel) { locations.selectedLocation = nil }
+            .sheet(item: Binding(
+                get: { locations.pendingDisconnectPlan },
+                set: { if $0 == nil { locations.cancelDisconnect() } }
+            )) { plan in
+                DisconnectConfirmationSheet(plan: plan, onCancel: locations.cancelDisconnect, onConfirm: locations.confirmDisconnect)
+            }
+            .alert("Unable to disconnect", isPresented: $locations.showingDisconnectError) {
+                Button("OK", role: .cancel) { }
             } message: {
-                Text("Select the storage just to hide or logout.")
+                Text(verbatim: locations.disconnectErrorMessage ?? "")
             }
             .alert("Unable to save locations", isPresented: $locations.showingSaveError) {
                 Button("Retry") { Task { await locations.refresh() } }
@@ -154,5 +200,52 @@ struct LocationAlerts: ViewModifier {
             } message: {
                 Text("Location preferences could not be loaded or saved. Your last saved visibility and order have been kept. Try again when the device is unlocked.")
             }
+    }
+}
+
+struct DisconnectConfirmationSheet: View {
+    let plan: DisconnectPlan
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Disconnect \(plan.selectedName) from this device?")
+                        .font(.headline)
+                    if !plan.dependentNames.isEmpty {
+                        Text("These encrypted connections are made on it and will also be disconnected:")
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(plan.dependentNames, id: \.self) { name in
+                                Label {
+                                    Text(verbatim: name)
+                                } icon: {
+                                    Image(systemName: "lock.fill")
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                        }
+                    }
+                    Text("Disconnecting removes the connection and its saved sign-in from this device. Files on the remote storage are not deleted.")
+                        .foregroundStyle(.secondary)
+                    Button(role: .destructive, action: onConfirm) {
+                        Text("Disconnect")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            .navigationTitle("Disconnect")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: onCancel)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
