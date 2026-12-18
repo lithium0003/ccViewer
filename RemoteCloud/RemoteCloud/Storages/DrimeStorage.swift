@@ -247,6 +247,7 @@ public class DrimeStorage: NetworkStorage, URLSessionDataDelegate {
     
     override func revokeToken(token: String) async -> Bool {
         os_log("%{public}@", log: log, type: .debug, "revokeToken(Drime:\(storageName ?? ""))")
+        guard await mayRevokeRemoteToken() else { return true }
 
         // revoking the refresh token ends this sign-in, the access token alone only that token
         let refresh = await getRefreshToken()

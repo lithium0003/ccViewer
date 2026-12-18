@@ -21,6 +21,13 @@ public class ChildStorage: RemoteStorageBase {
     var baseRootStorage: String = ""
     var baseRootFileId: String = ""
     var baseRootFileChain: String = ""
+    /// The keychain held a base that could not be read: the base is unknown, not missing.
+    var baseRootUnreadable = false
+
+    func disconnectBackingState() -> DisconnectBackingState {
+        if !baseRootStorage.isEmpty { return .registered(parent: baseRootStorage) }
+        return baseRootUnreadable ? .unreadableMetadata : .unfinishedSetup
+    }
 
     public func backingLocation() async -> BackingLocation? {
         guard !baseRootStorage.isEmpty else { return nil }
@@ -32,7 +39,15 @@ public class ChildStorage: RemoteStorageBase {
     public init(name: String) async {
         super.init()
         storageName = name
-        baseRootStorage = await getKeyChain(key: "\(name)_rootStorage") ?? ""
+        do {
+            if let data = try await CloudFactory.shared.readKeyChain(key: "\(name)_rootStorage") {
+                let saved = String(data: data, encoding: .utf8)
+                baseRootStorage = saved ?? ""
+                baseRootUnreadable = saved == nil
+            }
+        } catch {
+            baseRootUnreadable = true
+        }
         baseRootFileId = await getKeyChain(key: "\(name)_rootFileId") ?? ""
         baseRootFileChain = await getKeyChain(key: "\(name)_rootFileChain") ?? ""
     }

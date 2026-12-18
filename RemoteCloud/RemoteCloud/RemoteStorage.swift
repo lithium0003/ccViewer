@@ -17,29 +17,6 @@ func DummyView() -> some View {
     Color.clear
 }
 
-public enum CloudStorages: Hashable, Identifiable, CaseIterable {
-    public var id: Self {
-        return self
-    }
-
-    case Local
-    case Files
-    case DropBox
-    case GoogleDrive
-    case OneDrive
-    case pCloud
-    case Drime
-    case WebDAV
-    case Samba
-    case CryptCarotDAV
-    case CryptRclone
-    case Cryptomator
-    case Filen
-    case CryptGocryptfs
-    case S3
-    case sftp
-}
-
 public protocol RemoteStorage {
     func auth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession, selectItem: @escaping () async -> (String, String)?) async -> Bool
     func logout() async
@@ -292,12 +269,12 @@ public class CloudFactory {
             list[key]
         }
         
-        public func delete(_ key: String, callback: (RemoteStorage?) async -> Void) async {
-            await callback(list[key])
+        public func remove(_ key: String) {
             list.removeValue(forKey: key)
         }
     }
     public var storageList = StorageList()
+    private let mutationGate = DisconnectMutationGate()
     
     private var initializationTask: Task<Void, Never>?
 
@@ -384,7 +361,7 @@ public class CloudFactory {
     )
 
     // A locked/unavailable keychain is not a first launch: do not overwrite hidden state.
-    private func readKeyChain(key: String) async throws -> Data? {
+    func readKeyChain(key: String) async throws -> Data? {
         try await Task.detached {
             let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                         kSecAttrAccount as String: key,
@@ -550,29 +527,34 @@ public class CloudFactory {
         }
     }
     
-    func saveConfig() async {
+    @discardableResult
+    func saveConfig() async -> Bool {
+        var saved = false
         do {
             let seq = await storageList.get().filter({ $0.key != "Local" }).map(){ key, value in (key, value.config()) }
             let d = Dictionary(uniqueKeysWithValues: seq)
             let rData = try NSKeyedArchiver.archivedData(withRootObject: d, requiringSecureCoding: true)
-            let _ = await setKeyChain(key: "remoteStorageList", data: rData)
-            os_log("%{public}@", log: log, type: .info, "saveConfig success")
+            saved = await setKeyChain(key: "remoteStorageList", data: rData)
+            os_log("%{public}@", log: log, type: .info, "saveConfig \(saved ? "success" : "failed")")
         }
         catch {
             let _ = await delKeyChain(key: "remoteStorageList")
         }
         await subject.send(storageList.count)
+        return saved
     }
     
-    private func storageMembershipDidChange() async {
-        await saveConfig()
-        guard initialized else { return }
+    @discardableResult
+    private func storageMembershipDidChange() async -> Bool {
+        let saved = await saveConfig()
+        guard initialized else { return saved }
         do {
             _ = try await syncLocationPreferences()
         } catch {
             os_log("Unable to save location preferences: %{public}@", log: log, type: .error, error.localizedDescription)
         }
         subject.send(0)
+        return saved
     }
 
     public func newStorage(service: CloudStorages, tagname: String) async -> RemoteStorage? {
@@ -588,20 +570,60 @@ public class CloudFactory {
         return await [String](storageList.get().keys).sorted()
     }
     
-    public func delStorage(tagname: String) async {
-        await storageList.delete(tagname) { p in
-            if let p {
-                await p.logout()
-                let depended = await getKeyChain(prefix: "\(tagname)_depended")
-                for (key, dep) in depended {
-                    if let s = String(data: dep, encoding: .utf8) {
-                        await delStorage(tagname: s)
-                        let _ = await delKeyChain(key: key)
-                    }
-                }
+    private func disconnectSnapshot() async -> DisconnectRegistrySnapshot {
+        var entries: [String: DisconnectRegistryEntry] = [:]
+        for (name, storage) in await storageList.get() {
+            let backing = (storage as? ChildStorage)?.disconnectBackingState() ?? .none
+            entries[name] = DisconnectRegistryEntry(name: name, instanceID: ObjectIdentifier(storage as AnyObject), service: storage.getStorageType(), backing: backing)
+        }
+        return DisconnectRegistrySnapshot(entries: entries)
+    }
+
+    /// What disconnecting would remove. Changes nothing.
+    public func planDisconnect(name: String) async throws -> DisconnectPlan {
+        await initializationTask?.value
+        return try buildDisconnectPlan(selecting: name, snapshot: await disconnectSnapshot())
+    }
+
+    public func executeDisconnect(_ plan: DisconnectPlan) async -> DisconnectOutcome {
+        await initializationTask?.value
+        return await mutationGate.run {
+            guard revalidateDisconnectPlan(plan, current: await disconnectSnapshot()) else {
+                return .rejected(.registryChanged)
+            }
+            let registered = await storageList.get()
+            let order = plan.removalOrder
+            let saved = await remove(order.compactMap { name in registered[name].map { (name, $0) } })
+            return saved ? .completed(removed: order) : .partialFailure(removed: [], failed: order)
+        }
+    }
+
+    /// Removes a storage whose setup did not finish, only if it is still that very instance.
+    public func cleanupUnfinishedSetup(tagname: String, instance: RemoteStorage) async {
+        await mutationGate.run {
+            guard let current = await storageList.get(tagname), current as AnyObject === instance as AnyObject else { return }
+            _ = await remove([(tagname, current)])
+        }
+    }
+
+    /// Out of the list before logout: a logout that looks for other storages of its account sees only the surviving ones.
+    private func remove(_ storages: [(String, RemoteStorage)]) async -> Bool {
+        for (name, _) in storages {
+            await storageList.remove(name)
+        }
+        for (name, storage) in storages {
+            await storage.logout()
+            // records of older versions, "<base>_depended_<child>" holding the child's name
+            for (key, value) in await getKeyChain(prefix: "\(name)_depended_") where key == "\(name)_depended_\(String(decoding: value, as: UTF8.self))" {
+                _ = await delKeyChain(key: key)
             }
         }
-        await storageMembershipDidChange()
+        return await storageMembershipDidChange()
+    }
+
+    public func delStorage(tagname: String) async {
+        guard let plan = try? await planDisconnect(name: tagname) else { return }
+        _ = await executeDisconnect(plan)
     }
     
     public func delAllStorage() async {
