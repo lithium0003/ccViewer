@@ -43,7 +43,7 @@ struct ManageLocationsUIView: View {
             } header: {
                 Text("Locations")
             } footer: {
-                Text("Hidden locations stay connected. Use Edit to reorder locations, including hidden ones. Local is always visible.")
+                Text("Hide keeps a location connected, so encrypted folders inside it keep working. Disconnect removes the location and its encrypted folders from this device without deleting remote files. Use Edit to reorder, including hidden locations. Local is always visible.")
             }
         }
         .toolbar {

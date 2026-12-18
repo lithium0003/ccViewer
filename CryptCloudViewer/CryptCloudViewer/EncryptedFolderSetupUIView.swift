@@ -190,7 +190,7 @@ struct EncryptedFolderSetupUIView: View {
         } header: {
             Text("Step 1 of 3: Location")
         } footer: {
-            Text("Choose the location that holds the encrypted folder, then the folder itself.")
+            Text("The encrypted folder must be inside a connected location. Choose one above, or connect a new one.")
         }
         if let selectedStorage {
             Section {
