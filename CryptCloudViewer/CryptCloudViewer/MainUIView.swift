@@ -162,6 +162,7 @@ struct MainUIView: View {
     @State private var reauthResult: ReauthResult?
     @State private var downloading = false
     @State private var uploading = false
+    @State private var showingHelp = false
     @State private var cancellables = Set<AnyCancellable>()
 
     func refreshReauthState() async {
@@ -264,6 +265,15 @@ struct MainUIView: View {
                     .toolbarTitleDisplayMode(.inline)
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingHelp = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(Text("Help"))
+                }
                 ToolbarItem {
                     NavigationLink(value: HomePath.setting) {
                         Image(systemName: "gear")
@@ -312,6 +322,9 @@ struct MainUIView: View {
                 await locations.refresh()
                 await refreshReauthState()
             }
+        }
+        .sheet(isPresented: $showingHelp) {
+            TutorialUIView()
         }
         .modifier(LocationAlerts(locations: locations))
     }
