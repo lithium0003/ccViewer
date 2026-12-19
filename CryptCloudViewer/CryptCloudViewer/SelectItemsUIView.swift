@@ -248,21 +248,26 @@ struct SelectItemsUIView: View {
 
     private var currentFolderBanner: some View {
         let location = formatFolderDisplayPath(storage: storage, path: currentPath)
-        return VStack(alignment: .leading, spacing: 2) {
-            Text("Current folder")
+        return VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Current folder")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(verbatim: location)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(3)
+                    .truncationMode(.middle)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text("Current folder: \(location)"))
+            Text("**Use this folder** selects the folder that is open now.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text(verbatim: location)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(3)
-                .truncationMode(.middle)
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("Current folder: \(location)"))
     }
 }
 

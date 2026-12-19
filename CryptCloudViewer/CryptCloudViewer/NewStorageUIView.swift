@@ -146,7 +146,7 @@ struct NewStorageUIView: View {
                 } header: {
                     Text("Encrypted folder")
                 } footer: {
-                    Text("Opens an encrypted folder stored in a location you already added.")
+                    Text("Opens an encrypted folder inside a location you already connected, or one you connect during setup.")
                 }
             }
         }

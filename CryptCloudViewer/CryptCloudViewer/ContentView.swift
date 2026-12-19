@@ -11,7 +11,6 @@ import AVFoundation
 
 @Observable class UserStateObject {
     static var shared = UserStateObject()
-    var tutorial = UserDefaults.standard.bool(forKey: "tutorial")
     var locked = true
     var isPassworded: Bool {
         func getKeyChain(key: String) -> String? {
@@ -48,16 +47,11 @@ struct ContentView: View {
     @State var state = UserStateObject.shared
     
     var body: some View {
-        if UserStateObject.shared.tutorial {
-            if UserStateObject.shared.locked, UserStateObject.shared.isPassworded {
-                ProtectUIView(locked: $state.locked)
-            }
-            else {
-                MainUIView()
-            }
+        if UserStateObject.shared.locked, UserStateObject.shared.isPassworded {
+            ProtectUIView(locked: $state.locked)
         }
         else {
-            TutorialUIView(tutorial: $state.tutorial)
+            MainUIView()
         }
     }
 }
