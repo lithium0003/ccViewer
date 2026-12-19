@@ -44,5 +44,37 @@ If you want to use, fix these files for your own client_id and secret.
 - CryptCloudViewer/CryptCloudViewer/Secret.xcconfig
 - CryptCloudViewer/CryptCloudViewer/Secret.swift
 
+## simulator build
+`make build-simulator` builds the app for the iOS Simulator from a prepared workspace. The repository native libraries (`library/install`, `ffmpeg.a`) are device-only, so this target does not build from the repository root. It syncs the current app, framework, and project sources into a prepared workspace that already holds simulator-compatible native libraries, then runs an ad-hoc signed Debug build for the host architecture.
+
+Prerequisite: the simulator-compatible native libraries are already built into the prepared workspace. See `docs/verification/issue-1/README.md` for how that workspace was prepared. The target fails if the prepared workspace is missing.
+
+```bash
+make build-simulator
+```
+
+The workspace and derived-data paths default to `/tmp/CryptCloudViewer-issue-1-simulator` and `/tmp/CryptCloudViewer-issue-1-simulator-build`. Override them on the command line:
+
+```bash
+make build-simulator SIM_WORKSPACE=/path/to/prepared SIM_DERIVED_DATA=/path/to/derived-data
+```
+
+The sync skips `library/`, `work/`, and every `ffmpeg.a` so the prepared simulator libraries are preserved. The target builds only. It does not install or launch the app.
+
+`make deploy-simulator` installs the built app on a running simulator and launches it. Build first, then deploy:
+
+```bash
+make build-simulator
+make deploy-simulator
+```
+
+The target deploys to the booted simulator by default. To target a specific device, pass its UUID:
+
+```bash
+make deploy-simulator SIM_DEVICE=A1C21420-8B18-4944-A805-CC1FE6B46ABA
+```
+
+The target fails with an actionable error if the built app is missing, so run `make build-simulator` first. It does not rebuild. It installs the existing app, then launches it with `--terminate-running-process` to replace any running instance. It never erases or resets simulator data.
+
 ## Help
 https://lithium03.info/ios/ccViewer.en.html (English)

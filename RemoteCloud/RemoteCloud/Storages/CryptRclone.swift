@@ -26,7 +26,7 @@ struct PasswordRcloneView: View {
 
     @State var confPassword = ""
     @State var box = Data()
-    @State var crypt_config = [String: [String: String]]()
+    @State var crypt_config: [RcloneCryptRemote] = []
     
     @State var showPassword = false
     @State var showSalt = false
@@ -42,141 +42,38 @@ struct PasswordRcloneView: View {
     @State var filenameEncodingMode = "base32"
 
     func processConf(url: URL) {
-        var confstr: String?
-        do {
-            guard url.startAccessingSecurityScopedResource() else {
-                return
-            }
-            defer {
-                url.stopAccessingSecurityScopedResource()
-            }
-            confstr = try? String(contentsOf: url, encoding: .utf8)
-        }
-        guard let confstr else {
+        guard url.startAccessingSecurityScopedResource() else {
             return
         }
-        let conflines = confstr.components(separatedBy: .newlines)
-        if conflines.contains("RCLONE_ENCRYPT_V0:") {
-            let base64 = conflines.last!
-            guard let box = Data(base64Encoded: base64) else {
-                return
-            }
-            guard box.count >= 24+Secretbox.Overhead else {
+        defer {
+            url.stopAccessingSecurityScopedResource()
+        }
+        guard let confstr = try? String(contentsOf: url, encoding: .utf8) else {
+            return
+        }
+        if RcloneConfigFile.isEncrypted(confstr) {
+            guard let box = RcloneConfigFile.encryptedBox(confstr) else {
                 return
             }
             self.box = box
             isAlertPresented.toggle()
             return
         }
-        processConfigFile(conflines: conflines)
+        processConfigFile(confstr)
     }
-    
-    func processConfigFile(conflines: [String]) {
-        var config = [String: Any]()
-        var aConfigName = ""
-        var aConfigs = [String: String]()
-        guard let regex1 = try? NSRegularExpression(pattern: #"\[(.+)\]"#, options: []) else {
-            return
-        }
-        guard let regex2 = try? NSRegularExpression(pattern: #"(\S+)\s*=\s*(.*)"#, options: []) else {
-            return
-        }
-        for line in conflines {
-            if line.hasPrefix(";") || line.hasPrefix("#") {
-                continue
-            }
-            let targetStringRange = NSRange(location: 0, length: line.count)
-            let results1 = regex1.matches(in: line, options: [], range: targetStringRange)
-            if results1.count > 0 {
-                if aConfigName != "" {
-                    // finish prev config
-                    config[aConfigName] = aConfigs
-                }
-                
-                let range = results1[0].range(at: 1)
-                aConfigName = (line as NSString).substring(with: range)
-                aConfigs.removeAll()
-                continue
-            }
-            let results2 = regex2.matches(in: line, options: [], range: targetStringRange)
-            if results2.count > 0 {
-                let range1 = results2[0].range(at: 1)
-                let range2 = results2[0].range(at: 2)
-                let name = (line as NSString).substring(with: range1)
-                let value = (line as NSString).substring(with: range2)
-                aConfigs[name] = value
-            }
-        }
-        if aConfigName != "" {
-            // finish prev config
-            config[aConfigName] = aConfigs
-        }
-        
-        var crypt_config = [String: [String: String]]()
-        for (confKey, confItems) in config {
-            guard let confItems = confItems as? [String: String] else {
-                continue
-            }
-            if let type = confItems["type"], type == "crypt" {
-                var password = ""
-                var password2 = ""
-                if let p = confItems["password"] {
-                    password = p
-                }
-                if let p = confItems["password2"] {
-                    password2 = p
-                }
-                crypt_config[confKey] = ["password": password, "password2": password2]
-                if let filename_encoding = confItems["filename_encoding"] {
-                    crypt_config[confKey]?["filename_encoding"] = filename_encoding
-                }
-                if let filename_encryption = confItems["filename_encryption"] {
-                    crypt_config[confKey]?["filename_encryption"] = filename_encryption
-                }
-                if let suffix = confItems["suffix"] {
-                    crypt_config[confKey]?["suffix"] = suffix
-                }
-            }
-        }
-        self.crypt_config = crypt_config
+
+    func processConfigFile(_ text: String) {
+        crypt_config = RcloneConfigFile.cryptRemotes(text)
         isAlertPresented2.toggle()
     }
 
-    func reveal(ciphertext: String?) -> String? {
-        guard let ciphertext = ciphertext else {
-            return nil
-        }
-        let key: [UInt8] = [ 0x9c, 0x93, 0x5b, 0x48, 0x73, 0x0a, 0x55, 0x4d,
-                             0x6b, 0xfd, 0x7c, 0x63, 0xc8, 0x86, 0xa9, 0x2b,
-                             0xd3, 0x90, 0x19, 0x8e, 0xb8, 0x12, 0x8a, 0xfb,
-                             0xf4, 0xde, 0x16, 0x2b, 0x8b, 0x95, 0xf6, 0x38,]
-        var ciphertext_stdbase64 = ciphertext.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        switch ciphertext_stdbase64.count % 4 {
-        case 0:
-            break
-        case 1:
-            return nil
-        case 2:
-            ciphertext_stdbase64.append(contentsOf: String(repeating: "=", count: 2))
-        case 3:
-            ciphertext_stdbase64.append(contentsOf: String(repeating: "=", count: 1))
-        default:
-            break
-        }
-        //print(ciphertext_stdbase64)
-        guard let cipher = Data(base64Encoded: ciphertext_stdbase64) else {
-            return nil
-        }
-        //print(cipher)
-        guard cipher.count >= 16 else {
-            return ciphertext
-        }
-        let buffer = cipher.subdata(in: 16..<cipher.count)
-        let iv = cipher.subdata(in: 0..<16)
-        guard let plain = try? AesCtr.compute(key: key, iv: [UInt8](iv), data: [UInt8](buffer)) else {
-            return ciphertext
-        }
-        return String(bytes: plain, encoding: .utf8)
+    func apply(_ remote: RcloneCryptRemote) {
+        isAlertPresented2 = false
+        password = remote.pass
+        salt = remote.salt
+        filenameEncryption = remote.filenameEncryption
+        suffix = remote.suffix
+        filenameEncodingMode = remote.filenameEncoding
     }
 
     var body: some View {
@@ -369,70 +266,21 @@ struct PasswordRcloneView: View {
             Button("Cancel", role: .cancel) {
                 isAlertPresented = false
             }
-            if #available(iOS 26.0, *) {
-                Button("OK", role: .confirm) {
-                    isAlertPresented = false
-                    Task {
-                        await Task.yield()
-                        let data = Array("[\(confPassword)][rclone-config]".utf8)
-                        var configKey = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-                        CC_SHA256(data, CC_LONG(data.count), &configKey)
-                        
-                        let nonce = [UInt8](box.subdata(in: 0..<24))
-                        let key = Array(configKey[0..<32])
-                        guard let out = Secretbox.open(box: box.subdata(in: 24..<box.count), nonce: nonce, key: key) else {
-                            return
-                        }
-                        guard let plain = String(bytes: out, encoding: .utf8) else {
-                            return
-                        }
-                        processConfigFile(conflines: plain.components(separatedBy: .newlines))
+            Button("OK") {
+                isAlertPresented = false
+                Task {
+                    await Task.yield()
+                    guard let plain = RcloneConfigFile.decrypt(box: box, configPassword: confPassword) else {
+                        return
                     }
-                }
-            } else {
-                Button("OK") {
-                    isAlertPresented = false
-                    Task {
-                        await Task.yield()
-                        let data = Array("[\(confPassword)][rclone-config]".utf8)
-                        var configKey = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-                        CC_SHA256(data, CC_LONG(data.count), &configKey)
-                        
-                        let nonce = [UInt8](box.subdata(in: 0..<24))
-                        let key = Array(configKey[0..<32])
-                        guard let out = Secretbox.open(box: box.subdata(in: 24..<box.count), nonce: nonce, key: key) else {
-                            return
-                        }
-                        guard let plain = String(bytes: out, encoding: .utf8) else {
-                            return
-                        }
-                        processConfigFile(conflines: plain.components(separatedBy: .newlines))
-                    }
+                    processConfigFile(plain)
                 }
             }
         }
         .alert("Encrypt config file", isPresented: $isAlertPresented2) {
-            ForEach(crypt_config.keys.sorted(), id: \.self) { name in
-                if let confItems = crypt_config[name] {
-                    if #available(iOS 26.0, *) {
-                        Button(name, role: .confirm) {
-                            isAlertPresented2 = false
-                            password = reveal(ciphertext: confItems["password"] ?? "") ?? ""
-                            salt = reveal(ciphertext: confItems["password2"] ?? "") ?? ""
-                            filenameEncryption = confItems["filename_encryption"] ?? filenameModes[0]
-                            suffix = confItems["suffix"] ?? ".bin"
-                            filenameEncodingMode = confItems["filename_encoding"] ?? "base32"
-                        }
-                    } else {
-                        Button(name) {
-                            isAlertPresented2 = false
-                            password = reveal(ciphertext: confItems["password"] ?? "") ?? ""
-                            salt = reveal(ciphertext: confItems["password2"] ?? "") ?? ""
-                            filenameEncryption = confItems["filename_encryption"] ?? filenameModes[0]
-                            suffix = confItems["suffix"] ?? ".bin"
-                            filenameEncodingMode = confItems["filename_encoding"] ?? "base32"
-                        }
-                    }
+            ForEach(crypt_config, id: \.name) { remote in
+                Button(remote.name) {
+                    apply(remote)
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -451,6 +299,111 @@ struct PasswordRcloneView: View {
             if ok { return }
             onDismiss()
         }
+    }
+}
+
+/// A crypt remote read from an rclone.conf, its obscured secrets revealed.
+public struct RcloneCryptRemote: Equatable, Sendable {
+    public let name: String
+    public let pass: String
+    public let salt: String
+    public let filenameEncryption: String
+    public let suffix: String
+    public let filenameEncoding: String
+}
+
+public enum RcloneConfigFile {
+    public static func isEncrypted(_ text: String) -> Bool {
+        text.components(separatedBy: .newlines).contains("RCLONE_ENCRYPT_V0:")
+    }
+
+    public static func encryptedBox(_ text: String) -> Data? {
+        guard let base64 = text.components(separatedBy: .newlines).last(where: { !$0.isEmpty }),
+              let box = Data(base64Encoded: base64), box.count >= 24+Secretbox.Overhead else {
+            return nil
+        }
+        return box
+    }
+
+    public static func decrypt(box: Data, configPassword: String) -> String? {
+        let data = Array("[\(configPassword)][rclone-config]".utf8)
+        var configKey = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        CC_SHA256(data, CC_LONG(data.count), &configKey)
+
+        let nonce = [UInt8](box.subdata(in: 0..<24))
+        let key = Array(configKey[0..<32])
+        guard let out = Secretbox.open(box: box.subdata(in: 24..<box.count), nonce: nonce, key: key) else {
+            return nil
+        }
+        return String(bytes: out, encoding: .utf8)
+    }
+
+    /// The remotes of type crypt, by name. Missing options get rclone's defaults.
+    public static func cryptRemotes(_ text: String) -> [RcloneCryptRemote] {
+        var config = [String: [String: String]]()
+        var aConfigName = ""
+        guard let regex1 = try? NSRegularExpression(pattern: #"\[(.+)\]"#, options: []) else {
+            return []
+        }
+        guard let regex2 = try? NSRegularExpression(pattern: #"(\S+)\s*=\s*(.*)"#, options: []) else {
+            return []
+        }
+        for line in text.components(separatedBy: .newlines) {
+            if line.hasPrefix(";") || line.hasPrefix("#") {
+                continue
+            }
+            let targetStringRange = NSRange(location: 0, length: (line as NSString).length)
+            if let match = regex1.firstMatch(in: line, options: [], range: targetStringRange) {
+                aConfigName = (line as NSString).substring(with: match.range(at: 1))
+                config[aConfigName] = [:]
+                continue
+            }
+            if aConfigName != "", let match = regex2.firstMatch(in: line, options: [], range: targetStringRange) {
+                config[aConfigName]?[(line as NSString).substring(with: match.range(at: 1))] = (line as NSString).substring(with: match.range(at: 2))
+            }
+        }
+        return config.keys.sorted().compactMap { name in
+            guard let items = config[name], items["type"] == "crypt" else { return nil }
+            // rclone calls the mode "obfuscate"
+            let mode = items["filename_encryption"].map { $0 == "obfuscate" ? "obfuscation" : $0 } ?? "standard"
+            return RcloneCryptRemote(
+                name: name,
+                pass: reveal(ciphertext: items["password"] ?? "") ?? "",
+                salt: reveal(ciphertext: items["password2"] ?? "") ?? "",
+                filenameEncryption: mode,
+                suffix: items["suffix"] ?? ".bin",
+                filenameEncoding: items["filename_encoding"] ?? "base32")
+        }
+    }
+
+    static func reveal(ciphertext: String) -> String? {
+        let key: [UInt8] = [ 0x9c, 0x93, 0x5b, 0x48, 0x73, 0x0a, 0x55, 0x4d,
+                             0x6b, 0xfd, 0x7c, 0x63, 0xc8, 0x86, 0xa9, 0x2b,
+                             0xd3, 0x90, 0x19, 0x8e, 0xb8, 0x12, 0x8a, 0xfb,
+                             0xf4, 0xde, 0x16, 0x2b, 0x8b, 0x95, 0xf6, 0x38,]
+        var ciphertext_stdbase64 = ciphertext.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        switch ciphertext_stdbase64.count % 4 {
+        case 1:
+            return nil
+        case 2:
+            ciphertext_stdbase64.append(contentsOf: String(repeating: "=", count: 2))
+        case 3:
+            ciphertext_stdbase64.append(contentsOf: String(repeating: "=", count: 1))
+        default:
+            break
+        }
+        guard let cipher = Data(base64Encoded: ciphertext_stdbase64) else {
+            return nil
+        }
+        guard cipher.count >= 16 else {
+            return ciphertext
+        }
+        let buffer = cipher.subdata(in: 16..<cipher.count)
+        let iv = cipher.subdata(in: 0..<16)
+        guard let plain = try? AesCtr.compute(key: key, iv: [UInt8](iv), data: [UInt8](buffer)) else {
+            return ciphertext
+        }
+        return String(bytes: plain, encoding: .utf8)
     }
 }
 
@@ -554,6 +507,25 @@ public class CryptRclone: ChildStorage {
         await super.logout()
     }
     
+    public override func configureExisting(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        guard case let .rclone(pass, salt, filenameEncryption, suffix, filenameEncoding) = config else {
+            return try await super.configureExisting(backingStorage: backingStorage, backingFileId: backingFileId, config: config)
+        }
+        let items = try await readBackingFolder(storage: backingStorage, fileId: backingFileId)
+        // the same keychain values auth() saves, applied without saving them yet
+        name_cryptmode = .off
+        applyConfig(pass: pass, salt: salt, suffix: suffix, nameCryptMode: filenameEncryption, nameEncode: filenameEncoding)
+        if name_cryptmode != .off, let error = undecodableNamesError(format: .rclone, entryNames: items.compactMap(\.name), decodes: { self.DecryptName(ciphertext: $0) != nil }) {
+            throw error
+        }
+        await saveBacking(storage: backingStorage, fileId: backingFileId)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_password", value: pass)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_salt", value: salt)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_suffix", value: suffix)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_namecryptmode", value: filenameEncryption)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_nameencode", value: filenameEncoding)
+    }
+
     @concurrent
     func generateKey() async {
         if let b = await getKeyChain(key: "\(storageName ?? "")_cryptname"), b == "true" {
@@ -565,38 +537,37 @@ public class CryptRclone: ChildStorage {
         if let b = await getKeyChain(key: "\(storageName ?? "")_obfuscation"), b == "true" {
             name_cryptmode = .obfuscated
         }
-        if let s = await getKeyChain(key: "\(storageName ?? "")_suffix"), s != "" {
-            name_suffix = "."+s
+        await applyConfig(
+            pass: getKeyChain(key: "\(storageName ?? "")_password") ?? "",
+            salt: getKeyChain(key: "\(storageName ?? "")_salt") ?? "",
+            suffix: getKeyChain(key: "\(storageName ?? "")_suffix") ?? "",
+            nameCryptMode: getKeyChain(key: "\(storageName ?? "")_namecryptmode") ?? "",
+            nameEncode: getKeyChain(key: "\(storageName ?? "")_nameencode") ?? "")
+    }
+
+    func applyConfig(pass: String, salt saltstr: String, suffix: String, nameCryptMode: String, nameEncode: String) {
+        if suffix != "" {
+            name_suffix = "."+suffix
         }
         else {
             name_suffix = defaultSuffix
         }
-        if let s = await getKeyChain(key: "\(storageName ?? "")_namecryptmode"), s != "" {
-            if s == "standard" {
-                name_cryptmode = .standard
-            }
-            else if s == "obfuscation" {
-                name_cryptmode = .obfuscated
-            }
-            else if s == "off" {
-                name_cryptmode = .off
-            }
+        switch nameCryptMode {
+        case "standard": name_cryptmode = .standard
+        case "obfuscation": name_cryptmode = .obfuscated
+        case "off": name_cryptmode = .off
+        default: break
         }
-        if let s = await getKeyChain(key: "\(storageName ?? "")_nameencode"), s != "" {
-            if s == "base32" {
-                name_encodemode = .base32
-            }
-            else if s == "base64" {
-                name_encodemode = .base64
-            }
-            else if s == "base32768" {
-                name_encodemode = .base32768
-            }
+        switch nameEncode {
+        case "base32": name_encodemode = .base32
+        case "base64": name_encodemode = .base64
+        case "base32768": name_encodemode = .base32768
+        default: break
         }
 
-        let password = await getKeyChain(key: "\(storageName ?? "")_password") ?? ""
+        let password = pass
         let salt: Data
-        if let saltstr = await getKeyChain(key: "\(storageName ?? "")_salt"), saltstr != "" {
+        if saltstr != "" {
             salt = saltstr.data(using: .utf8)!
         }
         else {

@@ -1,8 +1,33 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100/
+.Trashes/
+
+# Xcode user settings and generated builds
 xcuserdata/
-xcshareddata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+DerivedData/
+build/
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.xcarchive/
+
+# Swift Package Manager local state (keep Package.resolved)
+.build/
+.swiftpm/
+
+# Dependency/build outputs specific to this repository
 GoogleCastSDK-*
 work/build/
 work/output/
 work/libaribcaption/
 work/ffmpeg/
 library/install/
+/docs/verification/

@@ -165,6 +165,26 @@ public class Cryptomator: ChildStorage {
         return authRet
     }
     
+    public override func configureExisting(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        guard case let .cryptomator(pass) = config else {
+            return try await super.configureExisting(backingStorage: backingStorage, backingFileId: backingFileId, config: config)
+        }
+        let items = try await readBackingFolder(storage: backingStorage, fileId: backingFileId)
+        if let error = missingVaultConfigError(format: .cryptomator, entryNames: items.compactMap(\.name)) {
+            throw error
+        }
+        // readMasterKeyFile reads the vault through the base; it saves the vault keys only once they verify
+        baseRootStorage = backingStorage
+        baseRootFileId = backingFileId
+        guard let json = await readMasterKeyFile(pass: pass), await restoreMasterKeyFromJson(password: pass, json: json) else {
+            baseRootStorage = ""
+            baseRootFileId = ""
+            throw EncryptedFolderValidationError.invalidCredentials(format: EncryptedFolderFormat.cryptomator.displayName)
+        }
+        await saveBacking(storage: backingStorage, fileId: backingFileId)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_password", value: pass)
+    }
+
     override public func logout() async {
         if let name = storageName {
             let _ = await delKeyChain(key: "\(name)_password")
@@ -568,8 +588,11 @@ public class Cryptomator: ChildStorage {
         }
     }
     
-    func readMasterKeyFile() async -> [String: Any]? {
-        let password = await getKeyChain(key: "\(self.storageName ?? "")_password") ?? ""
+    func readMasterKeyFile(pass: String? = nil) async -> [String: Any]? {
+        var password = pass ?? ""
+        if pass == nil {
+            password = await getKeyChain(key: "\(self.storageName ?? "")_password") ?? ""
+        }
 
         guard let bs = await CloudFactory.shared.storageList.get(baseRootStorage) as? RemoteStorageBase else {
             return nil

@@ -139,6 +139,23 @@ public class CryptCarotDAV: ChildStorage {
         return authRet
     }
     
+    public override func configureExisting(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        guard case let .carotDAV(pass, filenameEncryption, header) = config else {
+            return try await super.configureExisting(backingStorage: backingStorage, backingFileId: backingFileId, config: config)
+        }
+        let items = try await readBackingFolder(storage: backingStorage, fileId: backingFileId)
+        deriveKey(pass: pass, header: header)
+        if filenameEncryption, let error = undecodableNamesError(format: .carotDAV, entryNames: items.compactMap(\.name), decodes: { self.decryptFilename(input: $0) != nil }) {
+            throw error
+        }
+        await saveBacking(storage: backingStorage, fileId: backingFileId)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_password", value: pass)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_header", value: header)
+        if filenameEncryption {
+            let _ = await setKeyChain(key: "\(storageName ?? "")_cryptname", value: "true")
+        }
+    }
+
     override public func logout() async {
         if let name = storageName {
             let _ = await delKeyChain(key: "\(name)_password")
@@ -194,8 +211,12 @@ public class CryptCarotDAV: ChildStorage {
     
     func generateKey() async {
         let password = await getKeyChain(key: "\(self.storageName ?? "")_password") ?? ""
-        header_str = await getKeyChain(key: "\(self.storageName ?? "")_header") ?? ""
-        let key = pbkdf2(password: password, salt: salt, iterations: 0x400)
+        deriveKey(pass: password, header: await getKeyChain(key: "\(self.storageName ?? "")_header") ?? "")
+    }
+
+    func deriveKey(pass: String, header: String) {
+        header_str = header
+        let key = pbkdf2(password: pass, salt: salt, iterations: 0x400)
         self.key = key.subdata(in: 0..<KeySize/8)
         self.IV = key.subdata(in: KeySize/8..<(KeySize+BlockSize)/8)
     }

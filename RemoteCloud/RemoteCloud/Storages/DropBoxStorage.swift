@@ -182,6 +182,7 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
     
     override func revokeToken(token: String) async -> Bool {
         os_log("%{public}@", log: log, type: .debug, "revokeToken(dropbox:\(storageName ?? ""))")
+        guard await mayRevokeRemoteToken() else { return true }
         
         var request: URLRequest = URLRequest(url: URL(string: "https://api.dropboxapi.com/2/auth/token/revoke")!)
         request.httpMethod = "POST"
