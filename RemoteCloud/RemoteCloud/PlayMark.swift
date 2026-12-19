@@ -92,7 +92,7 @@ public class PlayMark: @unchecked Sendable {
     }
 
     private var cloudEnabled: Bool {
-        UserDefaults.standard.bool(forKey: "cloudPlaypos")
+        UserDefaults.standard.bool(forKey: "cloudPlaypos") && FileManager.default.ubiquityIdentityToken != nil
     }
 
     private func isSynced(_ mark: Mark) -> Bool {

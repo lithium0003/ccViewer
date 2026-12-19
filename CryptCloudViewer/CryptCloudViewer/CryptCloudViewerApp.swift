@@ -77,11 +77,17 @@ struct CryptCloudViewerApp: App {
             UserDefaults.standard.set(true, forKey: "firstFFplayer")
             UserDefaults.standard.set(true, forKey: "savePlaypos")
             UserDefaults.standard.set(true, forKey: "resumePlaypos")
-            UserDefaults.standard.set(true, forKey: "cloudPlaypos")
-            UserDefaults.standard.set(true, forKey: "cloudPlaylist")
+            let iCloudAvailable = FileManager.default.ubiquityIdentityToken != nil
+            UserDefaults.standard.set(iCloudAvailable, forKey: "cloudPlaypos")
+            UserDefaults.standard.set(iCloudAvailable, forKey: "cloudPlaylist")
             UserDefaults.standard.set(true, forKey: "PDF_continuous")
 
             UserDefaults.standard.set(true, forKey: "ffplay loudnorm")
+        }
+
+        if FileManager.default.ubiquityIdentityToken == nil {
+            UserDefaults.standard.set(false, forKey: "cloudPlaypos")
+            UserDefaults.standard.set(false, forKey: "cloudPlaylist")
         }
 
         if UserDefaults.standard.bool(forKey: "tutorial"), UserDefaults.standard.integer(forKey: "previousBuildNo") < 99 {
