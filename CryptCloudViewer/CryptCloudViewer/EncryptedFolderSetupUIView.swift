@@ -265,15 +265,22 @@ struct EncryptedFolderSetupUIView: View {
             options(for: format)
         }
         Section {
-            Button("Next") {
+            Button {
                 if suggestedName.isEmpty || name == suggestedName, let format {
                     suggestedName = suggestedLocationName(base: format.displayName, existingNames: existingNames)
                     name = suggestedName
                 }
                 step = .review
+            } label: {
+                Text("Next")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .frame(minHeight: 44)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
             .disabled(backing == nil || config == nil)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
         }
     }
 
@@ -384,16 +391,29 @@ struct EncryptedFolderSetupUIView: View {
                 .frame(minHeight: 44)
                 .accessibilityElement(children: .combine)
             } else {
-                Button("Open encrypted folder") {
-                    open()
+                VStack(spacing: 12) {
+                    Button {
+                        open()
+                    } label: {
+                        Text("Open encrypted folder")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled((try? validation.get()) == nil || config == nil || backing == nil)
+                    Button {
+                        phase = .idle
+                        step = .configure
+                    } label: {
+                        Text("Back")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
                 }
-                .frame(minHeight: 44)
-                .disabled((try? validation.get()) == nil || config == nil || backing == nil)
-                Button("Back") {
-                    phase = .idle
-                    step = .configure
-                }
-                .frame(minHeight: 44)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
         }
     }

@@ -223,14 +223,21 @@ struct NewStorageUIView: View {
                     Button {
                         connect(service)
                     } label: {
-                        if case .failed = phase {
-                            Text("Try again")
-                        } else {
-                            Text("Connect")
+                        Group {
+                            if case .failed = phase {
+                                Text("Try again")
+                            } else {
+                                Text("Connect")
+                            }
                         }
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .frame(minHeight: 44)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .disabled((try? validation.get()) == nil)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 }
             }
         }
