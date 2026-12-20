@@ -52,3 +52,12 @@ cd work
 
 ## ヘルプ
 https://lithium03.info/ios/ccViewer.ja.html (日本語)
+
+## サポート・寄付
+
+CryptCloudViewerがお役に立ちましたら、Bitcoinでの寄付をいただけると嬉しいです。
+
+* **Lightning:** `movablebull37@walletofsatoshi.com`
+* **Bitcoin (オンチェーン):** `bc1qxezwtsucq76g7g6he3xhu7fzvhtjat6kc239qd`
+* **Bitcoin (BIP47 / PayNym):** `PM8TJiQPCXVznCx3vv1k37F1TVqBhixXFUkws9L7MaB44Yp7GqZ7sXEM5Gy8rypKfVDWTyUuiQMazmsYv3LgvQsVVWM3znSuu1MS4kR4G9YmW538iF31`
+
