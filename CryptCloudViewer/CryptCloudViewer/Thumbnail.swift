@@ -97,7 +97,8 @@ actor ThumbnailCache {
 
     private let dir: URL
     private var key: SymmetricKey?
-    private var trimmed = false
+    /// size of the folder: measured once, then kept up to date by save()
+    private var knownSize: Int?
 
     private init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -122,12 +123,25 @@ actor ThumbnailCache {
         var read = query
         read[kSecReturnData as String] = true
         var result: AnyObject?
-        if SecItemCopyMatching(read as CFDictionary, &result) == errSecSuccess, let data = result as? Data, data.count == 32 {
-            key = SymmetricKey(data: data)
-            return key
+        let status = SecItemCopyMatching(read as CFDictionary, &result)
+        switch status {
+        case errSecSuccess:
+            if let data = result as? Data, data.count == 32 {
+                key = SymmetricKey(data: data)
+                return key
+            }
+            // an item exists but it is not a valid key: it is replaced below
+        case errSecItemNotFound:
+            // first use, or the Keychain was reset: a new key is made below
+            break
+        default:
+            // the Keychain cannot be read now (device locked after a restart, etc.):
+            // the key may still be there, so nothing is deleted or replaced. Try again at the next call
+            return nil
         }
-        // no key (first use, or the Keychain was reset): the old files cannot be opened any more
+        // the old files cannot be opened any more
         try? FileManager.default.removeItem(at: dir)
+        knownSize = nil
         let newKey = SymmetricKey(size: .bits256)
         var add = query
         add[kSecValueData as String] = newKey.withUnsafeBytes { Data($0) }
@@ -184,11 +198,12 @@ actor ThumbnailCache {
         }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? sealed.write(to: dir.appendingPathComponent(name), options: .atomic)
-        trimIfNeeded()
+        trimIfNeeded(added: sealed.count)
     }
 
     func deleteAll() {
         try? FileManager.default.removeItem(at: dir)
+        knownSize = nil
     }
 
     func size() -> Int {
@@ -206,15 +221,18 @@ actor ThumbnailCache {
         }
     }
 
-    /// once per launch: drop the oldest files when the folder has grown too large
-    private func trimIfNeeded() {
-        if trimmed {
+    /// drop the oldest files when the folder has grown too large
+    private func trimIfNeeded(added: Int) {
+        // the size is known and still under the limit: nothing to scan
+        if let known = knownSize, known + added <= ThumbnailCache.maxSize {
+            knownSize = known + added
             return
         }
-        trimmed = true
+        // first call, or the estimate says the folder is too large: measure it for real
         var list = files()
         var total = list.reduce(0) { $0 + $1.size }
         guard total > ThumbnailCache.maxSize else {
+            knownSize = total
             return
         }
         list.sort { $0.date < $1.date }
@@ -225,6 +243,7 @@ actor ThumbnailCache {
             try? FileManager.default.removeItem(at: f.url)
             total -= f.size
         }
+        knownSize = total
     }
 }
 
