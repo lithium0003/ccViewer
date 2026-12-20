@@ -1,13 +1,15 @@
+[日本語](README.ja.md)
+
 # CryptCloudViewer
 This repository is source code of iOS app "CryptCloudViewer"
 https://itunes.apple.com/us/app/cryptcloudviewer/id1458528598
 
 ## Description
-This app is iOS cloud viewer with keeping encrypted. App supports device folders and remote storages: Google Drive, Dropbox, OneDrive, pCloud, Filen.io, Drime, S3, WebDAV, SFTP and Samba. Available encryption: rclone, CarotDAV, Cryptomator and gocryptfs. This app can play media files with keeping encrypted. In addition, this app can play non-native media files (ex. mpeg2) with software decoder. You can edit your cloud storages: upload, make folder, rename, move, delete items.
+This app is iOS cloud viewer on-the-fly without saving decrypted files. App supports device folders and remote storages: Google Drive, Dropbox, OneDrive, pCloud, Filen.io, Drime, S3, WebDAV, SFTP and Samba. Available encryption: rclone, CarotDAV, Cryptomator and gocryptfs. This app can play media files with keeping encrypted. In addition, this app can play non-native media files (ex. mpeg2) with software decoder. You can edit your cloud storages: upload, make folder, rename, move, delete items.
 
-In version 1.4.0, Chromecast support added. Please keep the app foreground and not lock the device while casting to Chromecast.
+In version 1.4.0, Chromecast support added.
 
-In version 2.0.0, rewrite for iOS26 and broken features fix. Support OS is swiched to >=iOS26. Background upload, download and cast play is available in setting menu.
+In version 2.0.0, rewrite for iOS26 and broken features fix. Support OS is switched to >=iOS26. Background upload, download and cast play is available in setting menu.
 
 ## Video
 [![YouTube](https://img.youtube.com/vi/BelQr_-3t7c/maxresdefault.jpg)](https://www.youtube.com/watch?v=BelQr_-3t7c)
@@ -25,7 +27,7 @@ cd library
 ./build.sh
 ```
 
-### Prepare depencency
+### Prepare dependencies
 
 ```bash
 ./chromecast.sh
