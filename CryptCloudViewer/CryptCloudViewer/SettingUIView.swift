@@ -67,11 +67,9 @@ struct SettingUIView: View {
     }
 
     @State var savePlaypos = UserDefaults.standard.bool(forKey: "savePlaypos")
-    private var iCloudAvailable: Bool {
-        FileManager.default.ubiquityIdentityToken != nil
-    }
-    @State var cloudPlaypos = FileManager.default.ubiquityIdentityToken != nil && UserDefaults.standard.bool(forKey: "cloudPlaypos")
-    @State var cloudPlaylist = FileManager.default.ubiquityIdentityToken != nil && UserDefaults.standard.bool(forKey: "cloudPlaylist")
+    @State var cloudPlaypos = UserDefaults.standard.bool(forKey: "cloudPlaypos")
+
+    @State var cloudPlaylist = UserDefaults.standard.bool(forKey: "cloudPlaylist")
 
     @State var startOffsetHour = 0
     @State var startOffsetMin = 0
@@ -579,7 +577,7 @@ struct SettingUIView: View {
                     .onChange(of: cloudPlaypos) {
                         UserDefaults.standard.set(cloudPlaypos, forKey: "cloudPlaypos")
                     }
-                    .disabled(!savePlaypos || !iCloudAvailable)
+                    .disabled(!savePlaypos)
             } header: {
                 Text("Record played item mark")
             }
@@ -589,7 +587,6 @@ struct SettingUIView: View {
                     .onChange(of: cloudPlaylist) {
                         UserDefaults.standard.set(cloudPlaylist, forKey: "cloudPlaylist")
                     }
-                    .disabled(!iCloudAvailable)
             } header: {
                 Text("Playlist sync")
             }
