@@ -428,6 +428,8 @@ public class SlotStream: RemoteStream {
     static let slotcount = 20
     static let slotadvance: Int64 = 5
     static let bufSize:Int64 = 1*1024*1024
+    // slots read ahead of the requested one. 0 for a reader that picks small parts (thumbnail) to save traffic
+    public var readAhead: Int64 = SlotStream.slotadvance
     public private(set) var error = false
 
     public func setErrorSync() {
@@ -640,7 +642,7 @@ public class SlotStream: RemoteStream {
     
     func fillBuffer(slot: Int64) async {
         if slot >= 0 && slot * SlotStream.bufSize < size {
-            let slot2 = min(slot+5, size / SlotStream.bufSize)
+            let slot2 = min(slot+readAhead, size / SlotStream.bufSize)
             for i in slot...slot2 {
                 let pos1 = i * SlotStream.bufSize
                 let pos2 = min(size-1, (i+1) * SlotStream.bufSize - 1)

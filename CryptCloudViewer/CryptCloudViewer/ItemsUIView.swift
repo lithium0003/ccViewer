@@ -60,6 +60,9 @@ struct ItemsUIView: View {
     @State var isCasting = false
     @State var isLoopPlay = false
     @State var isShufflePlay = false
+    @State var thumbnailMode = ThumbnailMode.current
+    // pull to refresh in progress: cancelled when this folder is left
+    @State var refreshTask: Task<Void, Never>?
 
     let formatString = DateFormatter.dateFormat(fromTemplate: "yyyyMMdd", options: 0, locale: Locale.current)!
     var f: DateFormatter {
@@ -154,159 +157,240 @@ struct ItemsUIView: View {
         }
     }
     
-    var body: some View {
-        ZStack {
-            List {
-                if needsReauth {
-                    Section {
-                        Label("Sign-in is required. The saved sign-in is no longer valid.", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Button("Sign in again") {
-                            if isLoading { return }
-                            Task {
-                                reauthResult = await signInAgain(storage: storage, env: env, webAuthenticationSession: webAuthenticationSession)
-                                if case .success = reauthResult {
-                                    isLoading = true
-                                    await reload(true)
-                                    isLoading = false
-                                }
-                            }
-                        }
-                    }
+    /// open a file of the list: plays it (with the others, unless single play is set) or shows it
+    func openFile(_ item: RemoteDataDTO) {
+        var passStorages: [String] = []
+        var passFileids: [String] = []
+        if UserDefaults.standard.bool(forKey: "tapPlaySingle") {
+            passStorages.append(item.storage ?? "")
+            passFileids.append(item.id ?? "")
+        }
+        else {
+            for item in searchedItems {
+                if !item.folder, !item.hasSubitems {
+                    passStorages.append(item.storage ?? "")
+                    passFileids.append(item.id ?? "")
                 }
-                Section {
-                    ForEach(searchedItems, id: \.self) { item in
-                        if item.id != nil {
-                            if item.folder {
-                                NavigationLink(value: HomePath.items(storage: storage, fileid: item.id ?? "")) {
-                                    VStack(alignment: .leading) {
-                                        Text(verbatim: item.name ?? "")
-                                            .font(.headline)
-                                        if let mdate = item.mdate {
-                                            Text(verbatim: "\(f.string(from: mdate))\tfolder")
-                                                .font(.footnote)
-                                        }
-                                        else {
-                                            Text(verbatim: "\tfolder")
-                                                .font(.footnote)
-                                        }
-                                    }
-                                }
-                                .listRowBackground(Color("FolderColor"))
-                            }
-                            else if item.hasSubitems {
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(verbatim: item.name ?? "")
-                                            .font(.headline)
-                                        if let mdate = item.mdate {
-                                            Text(verbatim: "\(f.string(from: mdate))\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                                .font(.footnote)
-                                        }
-                                        else {
-                                            Text(verbatim: "\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                                .font(.footnote)
-                                        }
-                                    }
-                                    Spacer()
-                                }
-                                .contentShape(Rectangle())
-                                .onTapGesture {
+            }
+        }
+        let idx = Array(zip(passStorages, passFileids)).firstIndex(where: { $0 == (item.storage ?? "") && $1 == (item.id ?? "") }) ?? 0
+        if Converter.IsCasting() {
+            if isLoading || isCastLoading { return }
+            isCastLoading = true
+            Task {
+                defer {
+                    isCastLoading = false
+                }
+                await playConverter(storages: passStorages, fileids: passFileids, initIdx: idx)
+            }
+        }
+        else {
+            env.path.append(HomePath.open(storages: passStorages, fileids: passFileids, idx: idx, playlist: false))
+        }
+    }
+
+    func toggleMark(_ item: RemoteDataDTO) {
+        Task {
+            isLoading = true
+            if itemMark[item.id ?? ""] != nil  {
+                await CloudFactory.shared.mark.setMark(storage: storage, targetID: item.id ?? "", parentID: fileid, position: nil)
+            }
+            else {
+                await CloudFactory.shared.mark.setMark(storage: storage, targetID: item.id ?? "", parentID: fileid, position: 1.0)
+            }
+            await getMarks()
+            isLoading = false
+        }
+    }
+
+    @ViewBuilder
+    var reauthContent: some View {
+        Label("Sign-in is required. The saved sign-in is no longer valid.", systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(.orange)
+        Button("Sign in again") {
+            if isLoading { return }
+            Task {
+                reauthResult = await signInAgain(storage: storage, env: env, webAuthenticationSession: webAuthenticationSession)
+                if case .success = reauthResult {
+                    isLoading = true
+                    await reload(true)
+                    isLoading = false
+                }
+            }
+        }
+    }
+
+    /// the items as tiles with thumbnails (instead of the list)
+    var gridView: some View {
+        ScrollView {
+            if needsReauth {
+                VStack(alignment: .leading, spacing: 12) {
+                    reauthContent
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 200), spacing: 10, alignment: .top)], spacing: 12) {
+                ForEach(searchedItems, id: \.self) { item in
+                    if item.id != nil {
+                        ThumbnailTile(item: item, mode: thumbnailMode, mark: item.folder || item.hasSubitems ? nil : itemMark[item.id ?? ""])
+                            .onTapGesture {
+                                if item.folder || item.hasSubitems {
                                     env.path.append(HomePath.items(storage: storage, fileid: item.id ?? ""))
                                 }
-                                .onLongPressGesture(minimumDuration: 1.0) {
-                                    env.path.append(HomePath.rawopen(storage: storage, fileid: item.id ?? ""))
+                                else {
+                                    openFile(item)
                                 }
-                                .listRowBackground(Color("CueColor"))
                             }
-                            else {
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(verbatim: item.name ?? "")
-                                            .font(.headline)
-                                        if let mdate = item.mdate {
-                                            Text(verbatim: "\(f.string(from: mdate))\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                                .font(.footnote)
-                                        }
-                                        else {
-                                            Text(verbatim: "\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                                .font(.footnote)
-                                        }
+                            .contextMenu {
+                                if !item.folder {
+                                    // the list uses a long press and a swipe for these
+                                    Button {
+                                        env.path.append(HomePath.rawopen(storage: storage, fileid: item.id ?? ""))
+                                    } label: {
+                                        Label("Open as raw data", systemImage: "doc.text.magnifyingglass")
                                     }
-                                    Spacer()
-                                }
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    var passStorages: [String] = []
-                                    var passFileids: [String] = []
-                                    if UserDefaults.standard.bool(forKey: "tapPlaySingle") {
-                                        passStorages.append(item.storage ?? "")
-                                        passFileids.append(item.id ?? "")
-                                    }
-                                    else {
-                                        for item in searchedItems {
-                                            if !item.folder, !item.hasSubitems {
-                                                passStorages.append(item.storage ?? "")
-                                                passFileids.append(item.id ?? "")
-                                            }
-                                        }
-                                    }
-                                    let idx = Array(zip(passStorages, passFileids)).firstIndex(where: { $0 == (item.storage ?? "") && $1 == (item.id ?? "") }) ?? 0
-                                    if Converter.IsCasting() {
-                                        if isLoading || isCastLoading { return }
-                                        isCastLoading = true
-                                        Task {
-                                            defer {
-                                                isCastLoading = false
-                                            }
-                                            await playConverter(storages: passStorages, fileids: passFileids, initIdx: idx)
-                                        }
-                                    }
-                                    else {
-                                        env.path.append(HomePath.open(storages: passStorages, fileids: passFileids, idx: idx, playlist: false))
-                                    }
-                                }
-                                .onLongPressGesture(minimumDuration: 1.0) {
-                                    env.path.append(HomePath.rawopen(storage: storage, fileid: item.id ?? ""))
-                                }
-                                .listRowBackground(itemMark[item.id ?? ""] != nil ? backgroundColor(item) : nil)
-                                .swipeActions {
-                                    if UserDefaults.standard.bool(forKey: "savePlaypos") {
+                                    if !item.hasSubitems, UserDefaults.standard.bool(forKey: "savePlaypos") {
                                         Button {
-                                            Task {
-                                                isLoading = true
-                                                if itemMark[item.id ?? ""] != nil  {
-                                                    await CloudFactory.shared.mark.setMark(storage: storage, targetID: item.id ?? "", parentID: fileid, position: nil)
-                                                }
-                                                else {
-                                                    await CloudFactory.shared.mark.setMark(storage: storage, targetID: item.id ?? "", parentID: fileid, position: 1.0)
-                                                }
-                                                await getMarks()
-                                                isLoading = false
-                                            }
+                                            toggleMark(item)
                                         } label: {
                                             if itemMark[item.id ?? ""] != nil {
                                                 Label("Unmark", systemImage: "eraser")
                                             }
                                             else {
                                                 Label("Mark", systemImage: "checkmark.circle")
-                                                    .tint(.green)
                                             }
                                         }
                                     }
                                 }
                             }
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            // room for the buttons floating at the bottom
+            .padding(.bottom, 80)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Group {
+                if thumbnailMode != .list {
+                    gridView
+                }
+                else {
+                    List {
+                        if needsReauth {
+                            Section {
+                                reauthContent
+                            }
+                        }
+                        Section {
+                            ForEach(searchedItems, id: \.self) { item in
+                                if item.id != nil {
+                                    if item.folder {
+                                        NavigationLink(value: HomePath.items(storage: storage, fileid: item.id ?? "")) {
+                                            VStack(alignment: .leading) {
+                                                Text(verbatim: item.name ?? "")
+                                                    .font(.headline)
+                                                if let mdate = item.mdate {
+                                                    Text(verbatim: "\(f.string(from: mdate))\tfolder")
+                                                        .font(.footnote)
+                                                }
+                                                else {
+                                                    Text(verbatim: "\tfolder")
+                                                        .font(.footnote)
+                                                }
+                                            }
+                                        }
+                                        .listRowBackground(Color("FolderColor"))
+                                    }
+                                    else if item.hasSubitems {
+                                        HStack {
+                                            VStack(alignment: .leading) {
+                                                Text(verbatim: item.name ?? "")
+                                                    .font(.headline)
+                                                if let mdate = item.mdate {
+                                                    Text(verbatim: "\(f.string(from: mdate))\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
+                                                        .font(.footnote)
+                                                }
+                                                else {
+                                                    Text(verbatim: "\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
+                                                        .font(.footnote)
+                                                }
+                                            }
+                                            Spacer()
+                                        }
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            env.path.append(HomePath.items(storage: storage, fileid: item.id ?? ""))
+                                        }
+                                        .onLongPressGesture(minimumDuration: 1.0) {
+                                            env.path.append(HomePath.rawopen(storage: storage, fileid: item.id ?? ""))
+                                        }
+                                        .listRowBackground(Color("CueColor"))
+                                    }
+                                    else {
+                                        HStack {
+                                            VStack(alignment: .leading) {
+                                                Text(verbatim: item.name ?? "")
+                                                    .font(.headline)
+                                                if let mdate = item.mdate {
+                                                    Text(verbatim: "\(f.string(from: mdate))\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
+                                                        .font(.footnote)
+                                                }
+                                                else {
+                                                    Text(verbatim: "\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
+                                                        .font(.footnote)
+                                                }
+                                            }
+                                            Spacer()
+                                        }
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            openFile(item)
+                                        }
+                                        .onLongPressGesture(minimumDuration: 1.0) {
+                                            env.path.append(HomePath.rawopen(storage: storage, fileid: item.id ?? ""))
+                                        }
+                                        .listRowBackground(itemMark[item.id ?? ""] != nil ? backgroundColor(item) : nil)
+                                        .swipeActions {
+                                            if UserDefaults.standard.bool(forKey: "savePlaypos") {
+                                                Button {
+                                                    toggleMark(item)
+                                                } label: {
+                                                    if itemMark[item.id ?? ""] != nil {
+                                                        Label("Unmark", systemImage: "eraser")
+                                                    }
+                                                    else {
+                                                        Label("Mark", systemImage: "checkmark.circle")
+                                                            .tint(.green)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } header: {
+                            Text(title)
                         }
                     }
-                } header: {
-                    Text(title)
                 }
             }
             .searchable(text: $searchText)
             .refreshable {
-                isLoading = true
-                await reload(true)
-                isLoading = false
+                // in a task of its own: the task of a pull to refresh is cancelled when the view changes
+                // during it (a ScrollView does so, as the grid), and a cancelled request ends as "no change"
+                let task = Task {
+                    isLoading = true
+                    await reload(true)
+                    isLoading = false
+                }
+                refreshTask = task
+                await task.value
             }
             .reauthAlert($reauthResult)
 
@@ -530,9 +614,12 @@ struct ItemsUIView: View {
             isCasting = Converter.IsCasting()
             isLoopPlay = UserDefaults.standard.bool(forKey: "loop")
             isShufflePlay = UserDefaults.standard.bool(forKey: "shuffle")
+            thumbnailMode = ThumbnailMode.current
         }
         .onDisappear {
             isCasting = false
+            refreshTask?.cancel()
+            refreshTask = nil
         }
         .task {
             DownloadProgressManeger.shared.subject

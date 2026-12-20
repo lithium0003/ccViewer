@@ -54,6 +54,7 @@ struct SettingUIView: View {
     @State var aribText = UserDefaults.standard.bool(forKey: "ARIB_subtitle_convert_to_text")
     @State var loudnorm = UserDefaults.standard.bool(forKey: "ffplay loudnorm")
     @State var alwaysPlayback = UserDefaults.standard.bool(forKey: "ffplay alwaysPlayback")
+    @State var thumbnailMode = UserDefaults.standard.integer(forKey: "thumbnailMode")
 
     @State var aribTextCast = UserDefaults.standard.bool(forKey: "ARIB_subtitle_convert_to_text_cast")
     @State var castTextImageIdx = UserDefaults.standard.integer(forKey: "Cast_text_image_idx") {
@@ -178,11 +179,13 @@ struct SettingUIView: View {
     }
 
     static func doDelete() async {
+        await ThumbnailLoader.shared.purge()
         await CloudFactory.shared.cache.deleteAllCache()
         try? await CloudFactory.shared.data.clearAllData()
     }
     
     static func doAllDelete() async {
+        await ThumbnailLoader.shared.purge()
         await CloudFactory.shared.cache.deleteAllCache()
         try? await CloudFactory.shared.data.clearAllData()
         UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier!)
@@ -285,6 +288,30 @@ struct SettingUIView: View {
                     }
             } header: {
                 Text("Viewer")
+            }
+
+            Section {
+                Picker("Item list", selection: $thumbnailMode) {
+                    Text("List").tag(ThumbnailMode.list.rawValue)
+                    Text("Grid (thumbnails of images)").tag(ThumbnailMode.images.rawValue)
+                    Text("Grid (thumbnails of images, videos and PDFs)").tag(ThumbnailMode.imagesAndVideos.rawValue)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                .onChange(of: thumbnailMode) {
+                    UserDefaults.standard.set(thumbnailMode, forKey: "thumbnailMode")
+                }
+                Button(role: .destructive) {
+                    Task {
+                        await ThumbnailLoader.shared.purge()
+                    }
+                } label: {
+                    Text("Delete thumbnails")
+                }
+            } header: {
+                Text("Item list")
+            } footer: {
+                Text("To make a thumbnail, an image or a PDF is downloaded whole and a video in part (several MB each). Thumbnails are stored encrypted on this device.")
             }
 
             Section {

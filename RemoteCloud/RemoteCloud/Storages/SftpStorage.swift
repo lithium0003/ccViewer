@@ -1753,6 +1753,12 @@ public class RemoteSftpStream: SlotStream {
         await remote.cancel()
     }
     
+    override func releaseInternal() async {
+        for handle in handles {
+            await handle.close()
+        }
+    }
+    
     override func subFillBuffer(pos: ClosedRange<Int64>) async {
         guard await initialized.wait(timeout: .seconds(60)) == .success else {
             await setError()

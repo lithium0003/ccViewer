@@ -246,6 +246,17 @@ public class RemoteStream {
     func cancelInternal() async {
     }
     
+    /// Ends this stream only. close() also cancels the other requests running on the storage;
+    /// use this for a reader working beside others (thumbnails).
+    public func release() async {
+        isLive = false
+        await releaseInternal()
+    }
+    
+    /// what the stream itself holds (file handles etc.)
+    func releaseInternal() async {
+    }
+    
     init(size: Int64) async {
         self.size = size
     }
