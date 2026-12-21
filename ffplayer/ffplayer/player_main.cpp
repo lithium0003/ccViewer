@@ -2,6 +2,7 @@
 #include "player_param.hpp"
 
 #include <cstring>
+#include <mutex>
 
 #ifdef __cplusplus
 extern "C" {
@@ -84,15 +85,31 @@ const char *FLUSH_STR = "FLUSH";
 const char *EOF_STR = "EOF";
 const char *ABORT_STR = "ABORT";
 
+namespace {
+std::once_flag special_pkt_once;
+
+void init_special_packet(AVPacket *pkt, const char *str)
+{
+    size_t len = strlen(str) + 1;
+    uint8_t *buf = (uint8_t *)av_mallocz(len + AV_INPUT_BUFFER_PADDING_SIZE);
+    if (buf) {
+        memcpy(buf, str, len);
+        av_packet_from_data(pkt, buf, (int)len);
+    }
+}
+}
+
 int run_play(void *arg)
 {
     struct stream_param *param = (struct stream_param *)arg;
 
     setParam(param);
 
-    av_packet_from_data(&flush_pkt, (uint8_t *)FLUSH_STR, (int)strlen(FLUSH_STR));
-    av_packet_from_data(&eof_pkt, (uint8_t *)EOF_STR, (int)strlen(EOF_STR));
-    av_packet_from_data(&abort_pkt, (uint8_t *)ABORT_STR, (int)strlen(ABORT_STR));
+    std::call_once(special_pkt_once, []() {
+        init_special_packet(&flush_pkt, FLUSH_STR);
+        init_special_packet(&eof_pkt, EOF_STR);
+        init_special_packet(&abort_pkt, ABORT_STR);
+    });
 
     createParseThread(param);
 

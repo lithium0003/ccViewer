@@ -348,6 +348,8 @@ class PlayerManager: NSObject, AVPlayerViewControllerDelegate {
                 await oldValue?.finish()
             }
             let commandCenter = MPRemoteCommandCenter.shared()
+            commandCenter.nextTrackCommand.removeTarget(nil)
+            commandCenter.previousTrackCommand.removeTarget(nil)
             if player != nil {
                 UIApplication.shared.beginReceivingRemoteControlEvents()
                 Task {
@@ -367,9 +369,6 @@ class PlayerManager: NSObject, AVPlayerViewControllerDelegate {
                 }
             }
             else {
-                commandCenter.nextTrackCommand.removeTarget(nil)
-                commandCenter.previousTrackCommand.removeTarget(nil)
-
                 Task {
                     await AudioSessionManager.shared.deactivateSession()
                 }

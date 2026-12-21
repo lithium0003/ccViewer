@@ -226,6 +226,7 @@ public class FileCache {
                             }
                             context.delete(item)
                         }
+                        try context.save()
                     }
                     return removeFiles
                 }

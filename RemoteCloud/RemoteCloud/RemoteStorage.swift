@@ -670,29 +670,31 @@ public class CloudFactory {
     
     func setKeyChain(key: String, data: Data) async -> Bool {
         return await Task.detached {
-            let dic: [String: Any] = [
+            let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
-                kSecAttrAccount as String: key,
-                kSecValueData as String: data
+                kSecAttrAccount as String: key
             ]
             
-            var itemAddStatus: OSStatus?
-            let matchingStatus = SecItemCopyMatching(dic as CFDictionary, nil)
+            let matchingStatus = SecItemCopyMatching(query as CFDictionary, nil)
+            let itemAddStatus: OSStatus
             
             if matchingStatus == errSecItemNotFound {
                 // 保存
-                itemAddStatus = SecItemAdd(dic as CFDictionary, nil)
+                var addDic = query
+                addDic[kSecValueData as String] = data
+                itemAddStatus = SecItemAdd(addDic as CFDictionary, nil)
             } else if matchingStatus == errSecSuccess {
                 // 更新
-                itemAddStatus = SecItemUpdate(dic as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+                itemAddStatus = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
             } else {
-                print("保存失敗")
+                print("保存失敗: \(matchingStatus)")
+                return false
             }
             
             if itemAddStatus == errSecSuccess {
                 return true
             } else {
-                print("保存失敗")
+                print("保存失敗: \(itemAddStatus)")
                 return false
             }
         }.value
@@ -1022,27 +1024,29 @@ public class RemoteStorageBase: NSObject, RemoteStorage {
         
         await RemoteStorageBase.semaphore_key.wait()
         let result = await Task.detached {
-            let dic: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                      kSecAttrAccount as String: key,
-                                      kSecValueData as String: _data]
+            let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                        kSecAttrAccount as String: key]
 
-            var itemAddStatus: OSStatus?
-            let matchingStatus = SecItemCopyMatching(dic as CFDictionary, nil)
+            let matchingStatus = SecItemCopyMatching(query as CFDictionary, nil)
+            let itemAddStatus: OSStatus
             
             if matchingStatus == errSecItemNotFound {
                 // 保存
-                itemAddStatus = SecItemAdd(dic as CFDictionary, nil)
+                var addDic = query
+                addDic[kSecValueData as String] = _data
+                itemAddStatus = SecItemAdd(addDic as CFDictionary, nil)
             } else if matchingStatus == errSecSuccess {
                 // 更新
-                itemAddStatus = SecItemUpdate(dic as CFDictionary, [kSecValueData as String: _data] as CFDictionary)
+                itemAddStatus = SecItemUpdate(query as CFDictionary, [kSecValueData as String: _data] as CFDictionary)
             } else {
-                print("保存失敗")
+                print("保存失敗: \(matchingStatus)")
+                return false
             }
             
             if itemAddStatus == errSecSuccess {
                 return true
             } else {
-                print("保存失敗")
+                print("保存失敗: \(itemAddStatus)")
                 return false
             }
         }.value

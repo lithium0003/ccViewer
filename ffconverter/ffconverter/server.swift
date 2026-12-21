@@ -32,7 +32,7 @@ class HTTPserver {
         let taskName = UUID().uuidString
         let taskIdentifier = "\(bundleId).server.\(taskName)"
 
-        signal(SIGPIPE) { s in print("signal SIGPIPE") }
+        signal(SIGPIPE, SIG_IGN)
         
         var hints = addrinfo()
         memset(&hints, 0, MemoryLayout.size(ofValue: hints))
@@ -51,6 +51,9 @@ class HTTPserver {
             perror("getaddrinfo() failed: nullpointer")
             return nil
         }
+        defer {
+            freeaddrinfo(resp)
+        }
         ai = resp.pointee
         
         self.baseUrl = baseUrl
@@ -62,17 +65,23 @@ class HTTPserver {
             return nil
         }
         
-        var reuse = 1
-        guard setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, withUnsafePointer(to: &reuse) { $0 }, socklen_t(MemoryLayout.size(ofValue: reuse))) >= 0 else {
-            perror("setsockopt(SO_REUSEADDR) failed");
+        var reuse: Int32 = 1
+        guard setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size)) >= 0 else {
+            perror("setsockopt(SO_REUSEADDR) failed")
+            close(sockfd)
             return nil
         }
         
         guard bind(sockfd, ai.ai_addr, ai.ai_addrlen) >= 0 else {
             perror("ERROR on binding")
+            close(sockfd)
             return nil
         }
-        listen(sockfd,5)
+        guard listen(sockfd, 16) >= 0 else {
+            perror("ERROR on listen")
+            close(sockfd)
+            return nil
+        }
 
         if #available(iOS 26.0, *) {
             if !ProcessInfo.processInfo.isiOSAppOnMac && UserDefaults.standard.bool(forKey: "castInBackground") {
@@ -109,13 +118,15 @@ class HTTPserver {
                     Thread.detachNewThread { [self] in
                         while isRunning, !progress.isFinished, !wasExpired {
                             var cli_addr = sockaddr()
-                            var clilen = socklen_t()
+                            var clilen = socklen_t(MemoryLayout<sockaddr>.size)
                             let newsockfd = accept(sockfd, &cli_addr, &clilen)
                             
                             guard newsockfd >= 0 else {
                                 perror("ERROR on accept")
                                 return
                             }
+                            var noSigPipe: Int32 = 1
+                            setsockopt(newsockfd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
                             
                             Task {
                                 await connections.add(newsockfd)
@@ -174,13 +185,15 @@ class HTTPserver {
             }
             while isRunning {
                 var cli_addr = sockaddr()
-                var clilen = socklen_t()
+                var clilen = socklen_t(MemoryLayout<sockaddr>.size)
                 let newsockfd = accept(sockfd, &cli_addr, &clilen)
                 
                 guard newsockfd >= 0 else {
                     perror("ERROR on accept")
                     return
                 }
+                var noSigPipe: Int32 = 1
+                setsockopt(newsockfd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
                 
                 Task {
                     await connections.add(newsockfd)
@@ -195,53 +208,66 @@ class HTTPserver {
         }
     }
     
+    private static func writeAll(fd: Int32, bytes: [UInt8]) -> Bool {
+        return bytes.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return true }
+            var offset = 0
+            while offset < rawBuffer.count {
+                let n = write(fd, base.advanced(by: offset), rawBuffer.count - offset)
+                if n > 0 {
+                    offset += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    perror("ERROR writing to socket")
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
     func processConnection(connSockfd: Int32) async {
         var request = [String]()
         var tmpBuffer = [UInt8]()
         var requestDone = false
         while self.isRunning {
-            let buflen = 1024
-            var buffer = [UInt8](repeating: 0, count: buflen)
-            let n = buffer.withUnsafeMutableBytes { read(connSockfd, $0.baseAddress, buflen) }
+            if !requestDone {
+                let buflen = 1024
+                var buffer = [UInt8](repeating: 0, count: buflen)
+                let n = buffer.withUnsafeMutableBytes { read(connSockfd, $0.baseAddress, buflen) }
+                
+                guard n > 0 else {
+                    if n < 0 {
+                        perror("ERROR reading from socket")
+                    }
+                    break
+                }
+                
+                tmpBuffer.append(contentsOf: buffer[0..<n])
+            }
             
-            guard n > 0 else {
-                perror("ERROR reading from socket");
+            while !requestDone, let crlfRange = tmpBuffer.firstRange(of: [13, 10]) {
+                if let line = String(bytes: tmpBuffer[..<crlfRange.lowerBound], encoding: .utf8) {
+                    request.append(line)
+                    if line.isEmpty {
+                        requestDone = true
+                    }
+                }
+                tmpBuffer.removeSubrange(..<crlfRange.upperBound)
+            }
+            
+            if tmpBuffer.count > 64 * 1024 || request.count > 200 {
                 break
             }
             
-            tmpBuffer.append(contentsOf: buffer[0..<n])
-            
-            while tmpBuffer.count > 0, let ind1 = tmpBuffer.firstIndex(of: 13) {
-                if ind1 + 1 < tmpBuffer.count && tmpBuffer[ind1+1] == 10 {
-                    if let line = String(bytes: tmpBuffer[0..<ind1], encoding: .utf8) {
-                        request += [line]
-                        if line == "" {
-                            requestDone = true
-                        }
-                    }
-                    if ind1 + 2 < tmpBuffer.count {
-                        tmpBuffer = Array(tmpBuffer[(ind1+2)...])
-                    }
-                    else {
-                        tmpBuffer.removeAll()
-                    }
-                }
-            }
-            
             if requestDone && request.count > 0 {
-                let ok = await parseRequest(request: request) { response in
-                    //print(String(bytes: response, encoding: .utf8) ?? "")
-                    let reslen = response.count
-                    //print("reslen ", reslen)
-                    let n = response.withUnsafeBytes { write(connSockfd, $0.baseAddress, reslen) }
-                    //print("write ", n)
-                    guard n >= 0 else {
-                        perror("ERROR writing to socket");
-                        return false
-                    }
-                    return true
-                }
+                let currentRequest = request
                 request.removeAll()
+                requestDone = false
+                let ok = await parseRequest(request: currentRequest) { response in
+                    Self.writeAll(fd: connSockfd, bytes: response)
+                }
                 guard ok else {
                     break
                 }
@@ -276,16 +302,26 @@ class HTTPserver {
             return true
         }
         if methodComp[0] == "GET", methodComp.count == 3 {
-            let reqpath = methodComp[1]
+            let reqpath = String(methodComp[1].prefix(while: { $0 != "?" }))
             guard reqpath.starts(with: "/") else {
                 let _ = writer(notFound)
                 return false
             }
-            guard let reqfile = reqpath.dropFirst().removingPercentEncoding else {
+            guard let reqfile = reqpath.dropFirst().removingPercentEncoding,
+                  !reqfile.contains("\0") else {
                 let _ = writer(notFound)
                 return false
             }
+            let baseDir = baseUrl.standardizedFileURL.resolvingSymlinksInPath()
             let target = baseUrl.appendingPathComponent(reqfile == "" ? "index.html" : reqfile)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+            let basePath = baseDir.path(percentEncoded: false)
+            let basePrefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
+            guard target.path(percentEncoded: false).hasPrefix(basePrefix) else {
+                let _ = writer(notFound)
+                return false
+            }
             let contentType: String
             var appendHeader: String? = nil
             switch target.pathExtension {
@@ -347,7 +383,8 @@ class HTTPserver {
                 await Converter.touch(randID: randID, segment: segment, streamID: streamID)
             }
 
-            guard let attr = try? FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false)) else {
+            guard let attr = try? FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false)),
+                  attr[.type] as? FileAttributeType == .typeRegular else {
                 let _ = writer(notFound)
                 return false
             }
@@ -391,35 +428,25 @@ class HTTPserver {
             }
             res.removeAll()
             
-            let bufferSize = 32*1024*1024
-            var len = 0
-            var count = 0
-            repeat {
-                var buffer = [UInt8](repeating: 0, count: bufferSize)
-                len = input.read(&buffer, maxLength: buffer.count)
+            let bufferSize = 256 * 1024
+            var buffer = [UInt8](repeating: 0, count: bufferSize)
+            while true {
+                let len = input.read(&buffer, maxLength: buffer.count)
                 if len < 0 {
                     print(input.streamError ?? "")
-                    if count == 0 {
-                        return writer(notFound)
-                    }
-                    else {
-                        res.append(contentsOf: Array("\(0)\r\n".utf8))
-                        res.append(contentsOf: Array("\r\n".utf8))
-                        return writer(res)
-                    }
+                    return false
                 }
                 if len == 0 {
                     break
                 }
-                count += len
                 res.append(contentsOf: Array("\(String(format: "%x", len))\r\n".utf8))
                 res.append(contentsOf: buffer[0..<len])
                 res.append(contentsOf: Array("\r\n".utf8))
                 guard writer(res) else {
                     return false
                 }
-                res.removeAll()
-            } while len == bufferSize
+                res.removeAll(keepingCapacity: true)
+            }
             res.append(contentsOf: Array("\(0)\r\n".utf8))
             res.append(contentsOf: Array("\r\n".utf8))
             guard writer(res) else {
@@ -436,9 +463,11 @@ class HTTPserver {
     func Stop() {
         if isRunning {
             isRunning = false
+            shutdown(sockfd, SHUT_RDWR)
             close(sockfd)
             Task {
                 for fd in await connections.connfds {
+                    shutdown(fd, SHUT_RDWR)
                     close(fd)
                     await connections.remove(fd)
                 }

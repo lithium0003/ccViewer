@@ -95,6 +95,12 @@ public class DVDRemoteItem: RemoteSubItem {
         }
     }
     
+    deinit {
+        for s in vobStream {
+            s.isLive = false
+        }
+    }
+    
     class func Create(from item: RemoteItem) async -> RemoteItem? {
         let context = CloudFactory.shared.data.backgroundContext // ⭐️ 修正: backgroundContextを使用
         let itemid = item.id
@@ -105,6 +111,9 @@ public class DVDRemoteItem: RemoteSubItem {
         }
         
         let stream = await item.open()
+        defer {
+            stream.isLive = false
+        }
         guard let data = try? await stream.read() else {
             return item
         }
@@ -117,7 +126,7 @@ public class DVDRemoteItem: RemoteSubItem {
             return item
         }
         let tt_srpt_sec = data.withUnsafeBytes { buffer in
-            buffer.load(fromByteOffset: 0x00C4, as: UInt32.self).bigEndian
+            buffer.loadUnaligned(fromByteOffset: 0x00C4, as: UInt32.self).bigEndian
         }
         let tt_srpt_offset = Int(tt_srpt_sec) * 2048
         guard data.count >= tt_srpt_offset + 2 else {
@@ -125,7 +134,7 @@ public class DVDRemoteItem: RemoteSubItem {
             return item
         }
         let title_count = data.withUnsafeBytes { buffer in
-            buffer.load(fromByteOffset: tt_srpt_offset, as: UInt16.self).bigEndian
+            buffer.loadUnaligned(fromByteOffset: tt_srpt_offset, as: UInt16.self).bigEndian
         }
         let first_title_offset = tt_srpt_offset + 8
         var titles: [(String, Int, Int)] = []
@@ -184,7 +193,13 @@ public class DVDRemoteItem: RemoteSubItem {
                     baseId: result.baseId
                 )
             }
-            if let ifodata, let data2 = try? await ifodata.getItem()?.open().read() {
+            guard let ifodata, let ifoItem = await ifodata.getItem() else {
+                continue
+            }
+            let ifoStream = await ifoItem.open()
+            let data2 = try? await ifoStream.read()
+            ifoStream.isLive = false
+            if let data2 {
                 let magic = data2.prefix(12)
                 guard String(data: magic, encoding: .ascii) == "DVDVIDEO-VTS" else {
                     continue
@@ -195,7 +210,7 @@ public class DVDRemoteItem: RemoteSubItem {
                     continue
                 }
                 let vts_srpt_sec = data2.withUnsafeBytes { buffer in
-                    buffer.load(fromByteOffset: 0x00C8, as: UInt32.self).bigEndian
+                    buffer.loadUnaligned(fromByteOffset: 0x00C8, as: UInt32.self).bigEndian
                 }
                 let vts_ptt_srpt_offset = Int(vts_srpt_sec) * 2048
                 guard data2.count >= vts_ptt_srpt_offset + 8 else {
@@ -204,47 +219,57 @@ public class DVDRemoteItem: RemoteSubItem {
                 }
                 
                 let vts_title_count = data2.withUnsafeBytes { buffer in
-                    buffer.load(fromByteOffset: vts_ptt_srpt_offset, as: UInt16.self).bigEndian
+                    buffer.loadUnaligned(fromByteOffset: vts_ptt_srpt_offset, as: UInt16.self).bigEndian
                 }
                 print("Titles in this VTS: \(vts_title_count)")
                 
                 let vts_ptt_srpt_end = data2.withUnsafeBytes { buffer in
-                    buffer.load(fromByteOffset: vts_ptt_srpt_offset + 4, as: UInt32.self).bigEndian
+                    buffer.loadUnaligned(fromByteOffset: vts_ptt_srpt_offset + 4, as: UInt32.self).bigEndian
                 }
                 let table_end_absolute = vts_ptt_srpt_offset + Int(vts_ptt_srpt_end) + 1
                 
                 let title_pointers_start = vts_ptt_srpt_offset + 8
-                guard title_num <= Int(vts_title_count) else {
+                guard title_num >= 1, title_num <= Int(vts_title_count) else {
                     continue
                 }
                 let t = title_num - 1
                 var chapters: [(Int, Int)] = []
                 let pointer_offset = title_pointers_start + (t * 4)
+                guard data2.count >= pointer_offset + 4 else {
+                    continue
+                }
                 
                 let ptt_array_rel = data2.withUnsafeBytes { buffer in
-                    buffer.load(fromByteOffset: pointer_offset, as: UInt32.self).bigEndian
+                    buffer.loadUnaligned(fromByteOffset: pointer_offset, as: UInt32.self).bigEndian
                 }
                 let ptt_array_absolute = vts_ptt_srpt_offset + Int(ptt_array_rel)
                 
                 let next_array_absolute: Int
                 if t < Int(vts_title_count) - 1 {
+                    guard data2.count >= pointer_offset + 8 else {
+                        continue
+                    }
                     let next_rel = data2.withUnsafeBytes { buffer in
-                        buffer.load(fromByteOffset: pointer_offset + 4, as: UInt32.self).bigEndian
+                        buffer.loadUnaligned(fromByteOffset: pointer_offset + 4, as: UInt32.self).bigEndian
                     }
                     next_array_absolute = vts_ptt_srpt_offset + Int(next_rel)
                 } else {
                     next_array_absolute = table_end_absolute
                 }
                 
+                guard next_array_absolute >= ptt_array_absolute else {
+                    continue
+                }
                 let chapter_count = (next_array_absolute - ptt_array_absolute) / 4
                 print("  Title \(t + 1) has \(chapter_count) Chapters (starts at: \(ptt_array_absolute))")
                 
                 for c in 0..<chapter_count {
                     let chapter_offset = ptt_array_absolute + (c * 4)
+                    guard data2.count >= chapter_offset + 4 else { break }
                     
                     data2.withUnsafeBytes { buffer in
-                        let pgc_num = buffer.load(fromByteOffset: chapter_offset, as: UInt16.self).bigEndian
-                        let pg_num = buffer.load(fromByteOffset: chapter_offset + 2, as: UInt16.self).bigEndian
+                        let pgc_num = buffer.loadUnaligned(fromByteOffset: chapter_offset, as: UInt16.self).bigEndian
+                        let pg_num = buffer.loadUnaligned(fromByteOffset: chapter_offset + 2, as: UInt16.self).bigEndian
                         print("    Chapter \(c + 1) -> PGC: \(pgc_num), Program: \(pg_num)")
                         
                         chapters.append((Int(pgc_num), Int(pg_num)))
@@ -252,7 +277,7 @@ public class DVDRemoteItem: RemoteSubItem {
                 }
                 
                 let vts_pgciti_sec = data2.withUnsafeBytes { buffer in
-                    buffer.load(fromByteOffset: 0x00CC, as: UInt32.self).bigEndian
+                    buffer.loadUnaligned(fromByteOffset: 0x00CC, as: UInt32.self).bigEndian
                 }
                 
                 let vts_pgciti_offset = Int(vts_pgciti_sec) * 2048
@@ -262,7 +287,7 @@ public class DVDRemoteItem: RemoteSubItem {
                 }
                 
                 let pgc_count = data2.withUnsafeBytes { buffer in
-                    buffer.load(fromByteOffset: vts_pgciti_offset, as: UInt16.self).bigEndian
+                    buffer.loadUnaligned(fromByteOffset: vts_pgciti_offset, as: UInt16.self).bigEndian
                 }
                 print("PGC Count: \(pgc_count)")
                 
@@ -271,12 +296,14 @@ public class DVDRemoteItem: RemoteSubItem {
                 for i in 0..<Int(pgc_count) {
                     print("PGC: \(i+1)")
                     let pointer_offset = pgc_pointer_start + (i * 8)
+                    guard data2.count >= pointer_offset + 8 else { break }
                     
                     let pgc_relative_offset = data2.withUnsafeBytes { buffer in
-                        buffer.load(fromByteOffset: pointer_offset + 4, as: UInt32.self).bigEndian
+                        buffer.loadUnaligned(fromByteOffset: pointer_offset + 4, as: UInt32.self).bigEndian
                     }
                     
                     let pgc_absolute_offset = vts_pgciti_offset + Int(pgc_relative_offset)
+                    guard data2.count >= pgc_absolute_offset + 0x00EA else { break }
                     
                     var paletteStr = "palette: "
                     if data2.count >= pgc_absolute_offset + 0x00A4 + 64 {
@@ -305,10 +332,11 @@ public class DVDRemoteItem: RemoteSubItem {
                     data2.withUnsafeBytes { buffer in
                         let pg_count = buffer.load(fromByteOffset: pgc_absolute_offset + 2, as: UInt8.self)
                         let cell_count = buffer.load(fromByteOffset: pgc_absolute_offset + 3, as: UInt8.self)
-                        let pg_map_rel = buffer.load(fromByteOffset: pgc_absolute_offset + 0x00E6, as: UInt16.self).bigEndian
+                        let pg_map_rel = buffer.loadUnaligned(fromByteOffset: pgc_absolute_offset + 0x00E6, as: UInt16.self).bigEndian
                         let pg_map_absolute = pgc_absolute_offset + Int(pg_map_rel)
-                        let c_pbit_rel = buffer.load(fromByteOffset: pgc_absolute_offset + 0x00E8, as: UInt16.self).bigEndian
+                        let c_pbit_rel = buffer.loadUnaligned(fromByteOffset: pgc_absolute_offset + 0x00E8, as: UInt16.self).bigEndian
                         let c_pbit_absolute = pgc_absolute_offset + Int(c_pbit_rel)
+                        guard data2.count >= pg_map_absolute + Int(pg_count) else { return }
                         print("  Programs: \(pg_count), Cells: \(cell_count)")
                         var program_map: [Int] = []
                         for p in 0..<Int(pg_count) {
@@ -341,8 +369,8 @@ public class DVDRemoteItem: RemoteSubItem {
                                 
                                 return (hours * 3600.0) + (minutes * 60.0) + seconds + (frames / fps)
                             }
-                            let start_sector = buffer.load(fromByteOffset: cell_offset + 8, as: UInt32.self).bigEndian
-                            let end_sector = buffer.load(fromByteOffset: cell_offset + 20, as: UInt32.self).bigEndian
+                            let start_sector = buffer.loadUnaligned(fromByteOffset: cell_offset + 8, as: UInt32.self).bigEndian
+                            let end_sector = buffer.loadUnaligned(fromByteOffset: cell_offset + 20, as: UInt32.self).bigEndian
                             
                             print("    Cell \(c + 1): Start = \(start_sector), End = \(end_sector), Time = \(time_sec)s")
                             cell_offsets.append((Int(start_sector), Int(end_sector), time_sec))
@@ -355,9 +383,11 @@ public class DVDRemoteItem: RemoteSubItem {
                 var subid = "\(title_set_num)\n"
                 var size = 0
                 for (pgc_num, pg_num) in chapters {
+                    guard pgc_num >= 1, pgc_num <= pgc.count else { continue }
                     let (program_map, cells, paletteStr) = pgc[pgc_num-1]
                     
                     let pg_index = pg_num - 1
+                    guard pg_index >= 0, pg_index < program_map.count else { continue }
                     let start_cell_idx = program_map[pg_index] - 1
                     
                     let end_cell_idx: Int
@@ -366,6 +396,7 @@ public class DVDRemoteItem: RemoteSubItem {
                     } else {
                         end_cell_idx = cells.count - 1
                     }
+                    guard start_cell_idx >= 0, end_cell_idx >= start_cell_idx, end_cell_idx < cells.count else { continue }
                     
                     let chapter_cells = cells[start_cell_idx...end_cell_idx]
                     
@@ -484,15 +515,17 @@ public class DVDRemoteItem: RemoteSubItem {
                     let maxReadableInVol = vobitem[volIndex].size - localOffset
                     let bytesToRead = min(lengthToReadInChapter, maxReadableInVol)
                                     
-                    guard let chunk = try await vobStream[volIndex].read(position: localOffset, length: Int(bytesToRead)) else {
+                    guard let chunk = try await vobStream[volIndex].read(position: localOffset, length: Int(bytesToRead)),
+                          !chunk.isEmpty else {
                         return data.isEmpty ? nil : data
                     }
                     
                     data.append(chunk)
                     
-                    currentOffset += bytesToRead
-                    lengthToReadInChapter -= bytesToRead
-                    remainingLength -= bytesToRead
+                    let actualRead = Int64(chunk.count)
+                    currentOffset += actualRead
+                    lengthToReadInChapter -= actualRead
+                    remainingLength -= actualRead
                 }
                 remainingStart = 0
             }
