@@ -24,9 +24,9 @@ private struct BackingFolder: Equatable {
     let displayPath: String
 }
 
-private let carotHeaders = ["^_", ":D", ";)", "T-T", "orz", "ノシ", "（´・ω・）"]
-private let rcloneFilenameModes = ["standard", "obfuscation", "off"]
-private let rcloneEncodings = ["base32", "base64", "base32768"]
+let carotHeaders = ["^_", ":D", ";)", "T-T", "orz", "ノシ", "（´・ω・）"]
+let rcloneFilenameModes = ["standard", "obfuscation", "off"]
+let rcloneEncodings = ["base32", "base64", "base32768"]
 
 struct EncryptedFolderSetupUIView: View {
     @Binding var env: UserEnvObject

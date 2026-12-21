@@ -153,6 +153,8 @@ public class CryptCarotDAV: ChildStorage {
         let _ = await setKeyChain(key: "\(storageName ?? "")_header", value: header)
         if filenameEncryption {
             let _ = await setKeyChain(key: "\(storageName ?? "")_cryptname", value: "true")
+        } else {
+            let _ = await delKeyChain(key: "\(storageName ?? "")_cryptname")
         }
     }
 

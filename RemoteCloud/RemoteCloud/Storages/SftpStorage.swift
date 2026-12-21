@@ -1097,8 +1097,10 @@ public class SftpStorage: NetworkStorage {
     public override func connectionSummary() async -> LocationConnectionSummary {
         let hostname = await getHostname()
         let port = await getPort()
+        let rootPath = await getRootPath()
         let host: String? = hostname.isEmpty ? nil : (port.isEmpty || port == "22" ? hostname : "\(hostname):\(port)")
-        return LocationConnectionSummary(host: host, user: await getUsername())
+        let path: String? = rootPath.isEmpty ? nil : (rootPath.hasPrefix("/") ? rootPath : "/\(rootPath)")
+        return LocationConnectionSummary(host: host, user: await getUsername(), path: path)
     }
     
     var cache_hostname = ""

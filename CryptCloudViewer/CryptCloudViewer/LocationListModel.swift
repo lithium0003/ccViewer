@@ -87,6 +87,12 @@ struct LocationDetails: Identifiable {
         perform { try await CloudFactory.shared.setLocationOrder(order) }
     }
 
+    func rename(_ oldName: String, to newName: String) async throws -> String {
+        let name = try await CloudFactory.shared.renameLocation(from: oldName, to: newName)
+        await refresh()
+        return name
+    }
+
     func requestDisconnect(for name: String) {
         guard !LocationPreferences.isLocal(name) else { return }
         disconnectRequest += 1
@@ -237,25 +243,34 @@ struct LocationRowLabel: View {
             if let user = location.connection.user {
                 detailLine(label: "User", value: user)
             }
+            if let path = location.connection.path {
+                detailLine(label: "Path:", value: path)
+            }
             if let backing = location.backing {
-                detailLine(label: "Backing", value: backing.storage)
-                if let path = backing.path, !path.isEmpty {
-                    Text(verbatim: path)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
+                detailLine(label: "Path:", value: formattedBackingPath(backing))
             }
             if useTableColumns,
                location.connection.account == nil,
                location.connection.host == nil,
                location.connection.user == nil,
+               location.connection.path == nil,
                location.backing == nil {
                 Text(verbatim: "—")
                     .font(.subheadline)
                     .foregroundStyle(.tertiary)
             }
         }
+    }
+
+    private func formattedBackingPath(_ backing: BackingLocation) -> String {
+        var rest = backing.path ?? ""
+        if rest.hasPrefix("\(backing.storage):") {
+            rest.removeFirst(backing.storage.count + 1)
+        }
+        if !rest.hasPrefix("/") {
+            rest = "/" + rest
+        }
+        return "\(backing.storage) - \(rest)"
     }
 
     private func detailLine(label: LocalizedStringKey, value: String) -> some View {

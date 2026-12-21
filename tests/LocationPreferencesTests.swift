@@ -144,6 +144,24 @@ private func store(_ disk: Disk) -> LocationPreferencesStore {
         let afterHideParent = try await localStore.update { $0.setVisible("Parent", false) }
         check(!afterHideParent.visible.contains("Parent") && afterHideParent.visible.contains("Local"))
 
-        print("PASS: default/migration, empty visibility, Local policy, reorder/restore, relaunch, add/delete, concurrent mutations, read/write failures, normalization")
+        let named = LocationPreferences(order: ["Local", "Shown", "Hidden", "Last"], visible: ["Local", "Shown", "Last"])
+        let shownRenamed = named.renamed(from: "Shown", to: "Seen")
+        check(shownRenamed.order == ["Local", "Seen", "Hidden", "Last"])
+        check(shownRenamed.visible == ["Local", "Seen", "Last"])
+        let hiddenRenamed = named.renamed(from: "Hidden", to: "Secret")
+        check(hiddenRenamed.order == ["Local", "Shown", "Secret", "Last"])
+        check(hiddenRenamed.visible == ["Local", "Shown", "Last"])
+        check(named.renamed(from: "Shown", to: "Shown") == named)
+        check(named.renamed(from: "Missing", to: "Other") == named)
+
+        // The registry already holds the new name when the stored record is renamed.
+        let renameDisk = try Disk(names: ["Local", "Seen", "Hidden", "Last"], saved: named)
+        check(try await store(renameDisk).rename(from: "Shown", to: "Seen") == shownRenamed)
+        let hiddenDisk = try Disk(names: ["Local", "Shown", "Secret", "Last"], saved: named)
+        check(try await store(hiddenDisk).rename(from: "Hidden", to: "Secret") == hiddenRenamed)
+        let legacyDisk = try Disk(names: ["Local", "Seen", "Hidden"], legacy: ["Shown"])
+        check(try await store(legacyDisk).rename(from: "Shown", to: "Seen").visible == ["Seen", "Local"])
+
+        print("PASS: default/migration, empty visibility, Local policy, reorder/restore, relaunch, add/delete, concurrent mutations, read/write failures, normalization, rename")
     }
 }

@@ -38,6 +38,12 @@ public struct LocationPreferences: Codable, Equatable, Sendable {
         visible = order.filter { shown.contains($0) }
     }
 
+    public func renamed(from oldName: String, to newName: String) -> Self {
+        guard oldName != newName, order.contains(oldName) else { return self }
+        let swap = { (name: String) in name == oldName ? newName : name }
+        return Self(order: order.map(swap), visible: visible.map(swap))
+    }
+
     public mutating func reorder(_ names: [String]) {
         order = names + order.filter { !names.contains($0) }
         self = normalized(names: order, showNew: false)
@@ -90,6 +96,25 @@ public actor LocationPreferencesStore {
         }
         change(&value)
         value = value.normalized(names: currentNames, showNew: false)
+        if value != saved { try await write(value) }
+        return value
+    }
+
+    // Renames before normalizing: the registry already holds the new name, so normalizing
+    // first would drop the old entry and lose its position and visibility.
+    public func rename(from oldName: String, to newName: String) async throws -> LocationPreferences {
+        await acquire()
+        defer { release() }
+        let currentNames = await names()
+        let saved = try await read()
+        let base: LocationPreferences
+        if let saved {
+            base = saved
+        } else {
+            let legacy = try await legacyVisible()?.map { $0 == oldName ? newName : $0 }
+            base = .migrating(visible: legacy, names: currentNames)
+        }
+        let value = base.renamed(from: oldName, to: newName).normalized(names: currentNames)
         if value != saved { try await write(value) }
         return value
     }

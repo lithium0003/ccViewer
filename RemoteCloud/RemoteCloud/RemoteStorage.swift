@@ -66,11 +66,13 @@ public struct LocationConnectionSummary: Equatable, Sendable {
     public let account: String?
     public let host: String?
     public let user: String?
+    public let path: String?
 
-    public init(account: String? = nil, host: String? = nil, user: String? = nil) {
+    public init(account: String? = nil, host: String? = nil, user: String? = nil, path: String? = nil) {
         self.account = account?.isEmpty == true ? nil : account
         self.host = host?.isEmpty == true ? nil : host
         self.user = user?.isEmpty == true ? nil : user
+        self.path = path?.isEmpty == true ? nil : path
     }
 }
 
@@ -1226,5 +1228,130 @@ public actor Semaphore {
         idlist.removeFirst()
         waiters[id]?.resume()
         waiters.removeValue(forKey: id)
+    }
+}
+
+public enum LocationRenameError: Error, Equatable, Sendable, LocalizedError {
+    case protectedLocal
+    case notFound(String)
+    case invalidName(LocationNameError)
+    case failed
+
+    public var errorDescription: String? {
+        switch self {
+        case .protectedLocal:
+            String(localized: "Local can't be renamed.")
+        case let .notFound(name):
+            String(localized: "\(name) is no longer connected.")
+        case .invalidName(.empty):
+            String(localized: "Enter a name for this location.")
+        case .invalidName(.reservedLocal):
+            String(localized: "\"Local\" is reserved. Choose another name.")
+        case let .invalidName(.duplicate(existing)):
+            String(localized: "A location named \"\(existing)\" already exists. Choose another name.")
+        case .failed:
+            String(localized: "The location could not be renamed. Try again.")
+        }
+    }
+}
+
+extension CloudFactory {
+    /// Renames a location in place: its keychain records, the encrypted folders on it, its cached listing and its place in Browse follow the new name.
+    public func renameLocation(from oldName: String, to rawNewName: String) async throws -> String {
+        await initializationTask?.value
+        return try await mutationGate.run {
+            guard !LocationPreferences.isLocal(oldName) else { throw LocationRenameError.protectedLocal }
+            guard let storage = await storageList.get(oldName) else { throw LocationRenameError.notFound(oldName) }
+            if normalizeLocationName(rawNewName) == oldName { return oldName }
+            let registered = await storageList.get()
+            let newName: String
+            switch validateLocationName(rawNewName, existingNames: registered.keys.filter { $0 != oldName }) {
+            case let .success(name): newName = name
+            case let .failure(error): throw LocationRenameError.invalidName(error)
+            }
+
+            // "<old>_" also prefixes the records of a location named like "<old>_x": leave those alone
+            let lookalikes = registered.keys.filter { $0 != oldName && $0.hasPrefix("\(oldName)_") }
+            let items = await getKeyChain(prefix: "\(oldName)_").filter { key, _ in
+                !lookalikes.contains { key.hasPrefix("\($0)_") }
+            }
+            // copy before deleting: a failed write leaves the old records intact
+            for (key, value) in items {
+                guard await setKeyChain(key: newName + key.dropFirst(oldName.count), data: value) else {
+                    throw LocationRenameError.failed
+                }
+            }
+            for key in items.keys {
+                _ = await delKeyChain(key: key)
+            }
+
+            if let child = storage as? ChildStorage, !child.baseRootStorage.isEmpty {
+                _ = await delKeyChain(key: "\(child.baseRootStorage)_depended_\(oldName)")
+                _ = await setKeyChain(key: "\(child.baseRootStorage)_depended_\(newName)", data: Data(newName.utf8))
+            }
+            var dependents: [String] = []
+            for (otherName, other) in registered {
+                guard let other = other as? ChildStorage, other.baseRootStorage == oldName else { continue }
+                other.baseRootStorage = newName
+                _ = await setKeyChain(key: "\(otherName)_rootStorage", data: Data(newName.utf8))
+                dependents.append(otherName)
+            }
+
+            let context = data.backgroundContext
+            await context.perform {
+                let request = NSFetchRequest<RemoteData>(entityName: "RemoteData")
+                request.predicate = NSPredicate(format: "storage == %@ || baseStorage == %@ || storage IN %@", oldName, oldName, dependents)
+                for item in (try? context.fetch(request)) ?? [] {
+                    // an encrypted folder's item ids hold its base's name: drop them so they are listed again
+                    if let owner = item.storage, dependents.contains(owner) {
+                        context.delete(item)
+                        continue
+                    }
+                    if item.storage == oldName {
+                        item.storage = newName
+                        if let path = item.path, path.hasPrefix("\(oldName):") {
+                            item.path = newName + path.dropFirst(oldName.count)
+                        }
+                    }
+                    if item.baseStorage == oldName {
+                        item.baseStorage = newName
+                    }
+                }
+                try? context.save()
+            }
+
+            (storage as? RemoteStorageBase)?.storageName = newName
+            await storageList.remove(oldName)
+            await storageList.add(newName, storage)
+            // before saveConfig announces the change: a refresh would otherwise store the list without the old entry
+            do {
+                _ = try await locationPreferences.rename(from: oldName, to: newName)
+            } catch {
+                os_log("Unable to save location preferences: %{public}@", log: log, type: .error, error.localizedDescription)
+            }
+            await saveConfig()
+            subject.send(0)
+            return newName
+        }
+    }
+
+    /// Changes the password and options of an encrypted folder. A refused change leaves the folder as it was.
+    public func updateEncryptedFolder(_ name: String, config: EncryptedFolderConfig) async throws {
+        await initializationTask?.value
+        try await mutationGate.run {
+            guard let current = await storageList.get(name) as? ChildStorage, let backing = await current.backingLocation() else {
+                throw EncryptedFolderValidationError.missingBackingLocation
+            }
+            let service = current.getStorageType()
+            // a scratch instance tries the credentials, so the open one keeps working if they are refused
+            guard let trial = await CloudFactory.createInstance(service: service, tagname: name) as? ChildStorage else {
+                throw EncryptedFolderValidationError.missingBackingLocation
+            }
+            try await trial.configureExisting(backingStorage: backing.storage, backingFileId: backing.fileId, config: config)
+            // a fresh instance reads every saved option; the listing holds names decoded with the old ones
+            await storageList.add(name, await CloudFactory.createInstance(service: service, tagname: name))
+            await current.deleteItems(name: name)
+            subject.send(0)
+        }
     }
 }

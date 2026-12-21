@@ -534,7 +534,17 @@ public class SambaStorage: NetworkStorage {
     }
 
     public override func connectionSummary() async -> LocationConnectionSummary {
-        LocationConnectionSummary(host: await accessHost(), user: await accessUsername())
+        let raw = await accessHost()
+        let host: String?
+        let path: String?
+        if let slash = raw.firstIndex(of: "/") {
+            host = String(raw[..<slash])
+            path = String(raw[slash...])
+        } else {
+            host = raw
+            path = nil
+        }
+        return LocationConnectionSummary(host: host, user: await accessUsername(), path: path)
     }
 
     var cache_accessUsername = ""

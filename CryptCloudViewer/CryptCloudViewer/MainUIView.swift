@@ -141,7 +141,7 @@ enum HomePath: Hashable {
         case .connectBacking:
             NewStorageUIView(env: env, onConnected: { env.wrappedValue.connectedLocation = $0 })
         case .manageLocations:
-            ManageLocationsUIView(locations: locations)
+            ManageLocationsUIView(locations: locations, env: env)
         case .auth:
             AuthProxyView(env: env)
         case let .playlist(name: name):

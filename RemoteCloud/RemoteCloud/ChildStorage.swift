@@ -14,6 +14,7 @@ import AuthenticationServices
 
 public struct BackingLocation: Equatable, Sendable {
     public let storage: String
+    public let fileId: String
     public let path: String?
 }
 
@@ -31,9 +32,9 @@ public class ChildStorage: RemoteStorageBase {
 
     public func backingLocation() async -> BackingLocation? {
         guard !baseRootStorage.isEmpty else { return nil }
-        if baseRootFileId.isEmpty { return BackingLocation(storage: baseRootStorage, path: "/") }
+        if baseRootFileId.isEmpty { return BackingLocation(storage: baseRootStorage, fileId: "", path: "/") }
         let item = await CloudFactory.shared.data.getData(storage: baseRootStorage, fileId: baseRootFileId)
-        return BackingLocation(storage: baseRootStorage, path: item?.path)
+        return BackingLocation(storage: baseRootStorage, fileId: baseRootFileId, path: item?.path)
     }
     
     public init(name: String) async {

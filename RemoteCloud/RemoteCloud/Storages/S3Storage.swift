@@ -217,17 +217,10 @@ public class S3Storage: NetworkStorage, URLSessionDataDelegate {
         } else {
             rawHost = ""
         }
-        let host: String?
-        if !rawHost.isEmpty, !bucket.isEmpty {
-            host = "\(rawHost)/\(bucket)"
-        } else if !rawHost.isEmpty {
-            host = rawHost
-        } else if !bucket.isEmpty {
-            host = bucket
-        } else {
-            host = nil
-        }
-        return LocationConnectionSummary(host: host)
+        return LocationConnectionSummary(
+            host: rawHost.isEmpty ? nil : rawHost,
+            path: bucket.isEmpty ? nil : "/\(bucket)"
+        )
     }
     
     func getPathStyle() async -> Bool {

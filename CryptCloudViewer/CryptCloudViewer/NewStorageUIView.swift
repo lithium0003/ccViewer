@@ -180,14 +180,6 @@ struct NewStorageUIView: View {
         let connecting = if case .connecting = phase { true } else { false }
         return Form {
             Section {
-                providerRow(service)
-                Button("Choose a different provider") {
-                    phase = .choosingProvider
-                }
-                .frame(minHeight: 44)
-                .disabled(connecting)
-            }
-            Section {
                 TextField("Location name", text: $name)
                     .frame(minHeight: 44)
                     .submitLabel(.go)
@@ -200,6 +192,14 @@ struct NewStorageUIView: View {
                     Label(validationMessage(error), systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
                 }
+            }
+            Section {
+                providerRow(service)
+                Button("Choose a different provider") {
+                    phase = .choosingProvider
+                }
+                .frame(minHeight: 44)
+                .disabled(connecting)
             }
             if case let .failed(_, message) = phase {
                 Section {

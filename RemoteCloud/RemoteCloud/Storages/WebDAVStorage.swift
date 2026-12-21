@@ -110,12 +110,15 @@ public class WebDAVStorage: NetworkStorage, URLSessionTaskDelegate, URLSessionDa
     public override func connectionSummary() async -> LocationConnectionSummary {
         let uri = await accessURI()
         let host: String?
+        let path: String?
         if let url = URL(string: uri), let urlHost = url.host, !urlHost.isEmpty {
             host = url.port.map { "\(urlHost):\($0)" } ?? urlHost
+            path = url.path.isEmpty ? "/" : url.path
         } else {
             host = uri.isEmpty ? nil : uri
+            path = nil
         }
-        return LocationConnectionSummary(host: host, user: await accessUsername())
+        return LocationConnectionSummary(host: host, user: await accessUsername(), path: path)
     }
 
     var cache_accessUsername = ""
