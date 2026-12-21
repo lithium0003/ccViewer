@@ -105,25 +105,6 @@ struct NewStorageUIView: View {
 
     private var providerList: some View {
         List {
-            ForEach(providerGroups) { group in
-                Section {
-                    ForEach(group.services) { service in
-                        Button {
-                            name = suggestedLocationName(base: CloudFactory.getServiceDisplayName(service: service), existingNames: existingNames)
-                            phase = .configuring(service)
-                        } label: {
-                            providerRow(service)
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                } header: {
-                    Text(group.title)
-                } footer: {
-                    if let footer = group.footer {
-                        Text(footer)
-                    }
-                }
-            }
             if onConnected == nil {
                 Section {
                     NavigationLink(value: HomePath.encryptedFolder) {
@@ -147,6 +128,25 @@ struct NewStorageUIView: View {
                     Text("Encrypted folder")
                 } footer: {
                     Text("Opens an encrypted folder inside a location you already connected, or one you connect during setup.")
+                }
+            }
+            ForEach(providerGroups) { group in
+                Section {
+                    ForEach(group.services) { service in
+                        Button {
+                            name = suggestedLocationName(base: CloudFactory.getServiceDisplayName(service: service), existingNames: existingNames)
+                            phase = .configuring(service)
+                        } label: {
+                            providerRow(service)
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                } header: {
+                    Text(group.title)
+                } footer: {
+                    if let footer = group.footer {
+                        Text(footer)
+                    }
                 }
             }
         }
@@ -223,14 +223,21 @@ struct NewStorageUIView: View {
                     Button {
                         connect(service)
                     } label: {
-                        if case .failed = phase {
-                            Text("Try again")
-                        } else {
-                            Text("Connect")
+                        Group {
+                            if case .failed = phase {
+                                Text("Try again")
+                            } else {
+                                Text("Connect")
+                            }
                         }
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .frame(minHeight: 44)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .disabled((try? validation.get()) == nil)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 }
             }
         }

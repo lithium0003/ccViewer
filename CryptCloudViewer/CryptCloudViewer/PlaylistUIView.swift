@@ -72,13 +72,6 @@ struct PlaylistUIView: View {
         f.dateFormat = formatString + " HH:mm:ss"
         return f
     }
-    var formatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
-        formatter.groupingSize = 3
-        return formatter
-    }
     var formatter2: ByteCountFormatter {
         let formatter2 = ByteCountFormatter()
         formatter2.allowedUnits = [.useAll]
@@ -264,15 +257,8 @@ struct PlaylistUIView: View {
                     Section {
                         ForEach(searchedIds, id: \.self) { id in
                             VStack(alignment: .leading) {
-                                Text(verbatim: items[id]?.name ?? "")
-                                    .font(.headline)
-                                if let mdate = items[id]?.mdate {
-                                    Text(verbatim: "\(f.string(from: mdate))\t\(formatter2.string(fromByteCount: Int64(items[id]!.size))) (\(formatter.string(from: items[id]!.size as NSNumber) ?? "0") bytes) \t\(items[id]?.subinfo ?? "")")
-                                        .font(.footnote)
-                                }
-                                else {
-                                    Text(verbatim: "\t\(formatter2.string(fromByteCount: Int64(items[id]!.size))) (\(formatter.string(from: items[id]!.size as NSNumber) ?? "0") bytes) \t\(items[id]?.subinfo ?? "")")
-                                        .font(.footnote)
+                                if let item = items[id] {
+                                    ItemRowView(item: item, dateFormatter: f, byteFormatter: formatter2)
                                 }
                             }
                             .draggable(PlayItem(items[id]!)) {

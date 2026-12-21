@@ -8,8 +8,7 @@ import RemoteCloud
 internal import UniformTypeIdentifiers
 
 enum EncryptedFolderStep: Equatable {
-    case backing
-    case formatAndCredentials
+    case configure
     case review
 }
 
@@ -33,7 +32,7 @@ struct EncryptedFolderSetupUIView: View {
     @Binding var env: UserEnvObject
     @ScaledMetric private var iconSize: CGFloat = 32
 
-    @State private var step = EncryptedFolderStep.backing
+    @State private var step = EncryptedFolderStep.configure
     @State private var locations: [String] = []
     @State private var locationIcons: [String: UIImage] = [:]
     @State private var selectedStorage: String?
@@ -85,10 +84,8 @@ struct EncryptedFolderSetupUIView: View {
     var body: some View {
         Form {
             switch step {
-            case .backing:
-                backingStep
-            case .formatAndCredentials:
-                formatStep
+            case .configure:
+                configureStep
             case .review:
                 reviewStep
             }
@@ -152,7 +149,7 @@ struct EncryptedFolderSetupUIView: View {
     // MARK: - Step 1
 
     @ViewBuilder
-    private var backingStep: some View {
+    private var configureStep: some View {
         Section {
             ForEach(locations, id: \.self) { location in
                 Button {
@@ -188,7 +185,7 @@ struct EncryptedFolderSetupUIView: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
         } header: {
-            Text("Step 1 of 3: Location")
+            Text("Step 1 of 2: Location")
         } footer: {
             Text("The encrypted folder must be inside a connected location. Choose one above, or connect a new one.")
         }
@@ -201,26 +198,6 @@ struct EncryptedFolderSetupUIView: View {
                     chooseFolder(on: selectedStorage)
                 }
                 .frame(minHeight: 44)
-            }
-        }
-        Section {
-            Button("Next") {
-                step = .formatAndCredentials
-            }
-            .frame(minHeight: 44)
-            .disabled(backing == nil)
-        }
-    }
-
-    // MARK: - Step 2
-
-    @ViewBuilder
-    private var formatStep: some View {
-        if let backing {
-            Section {
-                pathRow(title: "Encrypted folder", value: backing.displayPath)
-            } header: {
-                Text("Step 2 of 3: Format")
             }
         }
         Section {
@@ -288,19 +265,22 @@ struct EncryptedFolderSetupUIView: View {
             options(for: format)
         }
         Section {
-            Button("Next") {
+            Button {
                 if suggestedName.isEmpty || name == suggestedName, let format {
                     suggestedName = suggestedLocationName(base: format.displayName, existingNames: existingNames)
                     name = suggestedName
                 }
                 step = .review
+            } label: {
+                Text("Next")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .frame(minHeight: 44)
-            .disabled(config == nil)
-            Button("Back") {
-                step = .backing
-            }
-            .frame(minHeight: 44)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(backing == nil || config == nil)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
         }
     }
 
@@ -367,7 +347,7 @@ struct EncryptedFolderSetupUIView: View {
         }
     }
 
-    // MARK: - Step 3
+    // MARK: - Step 2
 
     @ViewBuilder
     private var reviewStep: some View {
@@ -380,7 +360,7 @@ struct EncryptedFolderSetupUIView: View {
                 pathRow(title: "Encryption format", value: format.displayName)
             }
         } header: {
-            Text("Step 3 of 3: Review")
+            Text("Step 2 of 2: Review")
         }
         Section {
             TextField("Location name", text: $name)
@@ -411,16 +391,29 @@ struct EncryptedFolderSetupUIView: View {
                 .frame(minHeight: 44)
                 .accessibilityElement(children: .combine)
             } else {
-                Button("Open encrypted folder") {
-                    open()
+                VStack(spacing: 12) {
+                    Button {
+                        open()
+                    } label: {
+                        Text("Open encrypted folder")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled((try? validation.get()) == nil || config == nil || backing == nil)
+                    Button {
+                        phase = .idle
+                        step = .configure
+                    } label: {
+                        Text("Back")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
                 }
-                .frame(minHeight: 44)
-                .disabled((try? validation.get()) == nil || config == nil || backing == nil)
-                Button("Back") {
-                    phase = .idle
-                    step = .formatAndCredentials
-                }
-                .frame(minHeight: 44)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
         }
     }

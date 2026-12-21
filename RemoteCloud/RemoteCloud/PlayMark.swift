@@ -91,8 +91,12 @@ public class PlayMark: @unchecked Sendable {
         return result.map { String(format: "%02hhx", $0) }.joined()
     }
 
-    private var cloudEnabled: Bool {
+    private var cloudSyncEnabled: Bool {
         UserDefaults.standard.bool(forKey: "cloudPlaypos")
+    }
+
+    private var cloudAvailable: Bool {
+        cloudSyncEnabled && FileManager.default.ubiquityIdentityToken != nil
     }
 
     private func isSynced(_ mark: Mark) -> Bool {
@@ -115,7 +119,7 @@ public class PlayMark: @unchecked Sendable {
         let hashedParent = hashString("storage=\(storage),target=\(parentID)")
         guard !hashedParent.isEmpty else { return [:] }
 
-        if cloudEnabled {
+        if cloudAvailable {
             await mergeCloudMark(storage: storage,
                                  query: NSPredicate(format: "parentId == %@", argumentArray: [hashedParent]),
                                  localKey: "parent", localValue: hashedParent)
@@ -155,7 +159,7 @@ public class PlayMark: @unchecked Sendable {
         let hashedTarget = hashString("storage=\(storage),target=\(targetID)")
         guard !hashedTarget.isEmpty else { return nil }
 
-        if cloudEnabled {
+        if cloudAvailable {
             await mergeCloudMark(storage: storage,
                                  query: NSPredicate(format: "targetId == %@", argumentArray: [hashedTarget]),
                                  localKey: "id", localValue: hashedTarget)
@@ -175,7 +179,8 @@ public class PlayMark: @unchecked Sendable {
         let hashedParent = hashString("storage=\(storage),target=\(parentID)")
         guard !hashedTarget.isEmpty, !hashedParent.isEmpty else { return }
 
-        let cloud = cloudEnabled
+        let syncEnabled = cloudSyncEnabled
+        let canSyncNow = cloudAvailable
         let context = backgroundContext
         await context.perform {
             let fetchRequest = NSFetchRequest<Mark>(entityName: "Mark")
@@ -195,7 +200,7 @@ public class PlayMark: @unchecked Sendable {
                 markToSave.storage = storage
                 markToSave.position = pos
                 markToSave.mdate = now
-            } else if cloud, let mark = existingMarks.first {
+            } else if syncEnabled, let mark = existingMarks.first {
                 // keep it as a pending removal until the cloud record is deleted
                 mark.position = Self.removedPosition
                 mark.mdate = now
@@ -205,7 +210,7 @@ public class PlayMark: @unchecked Sendable {
             try? context.save()
 
             // The local mark is saved: the caller (for example the player between two items) does not wait for the cloud.
-            if cloud {
+            if canSyncNow {
                 self.queueCloudWrite(storage: storage, hashedTarget: hashedTarget, hashedParent: hashedParent, position: position, mdate: now)
             }
         }
@@ -214,7 +219,7 @@ public class PlayMark: @unchecked Sendable {
     // Check a part of the local marks against the cloud: send the pending ones again, and remove the ones
     // removed on another device. Each call goes on from where the previous one stopped, so a few launches go round.
     public func checkCloudMarks() async {
-        guard UserDefaults.standard.bool(forKey: "savePlaypos"), cloudEnabled else { return }
+        guard UserDefaults.standard.bool(forKey: "savePlaypos"), cloudAvailable else { return }
         let cursorKey = "playMarkCheckCursor"
         let cursor = UserDefaults.standard.string(forKey: cursorKey) ?? ""
 
