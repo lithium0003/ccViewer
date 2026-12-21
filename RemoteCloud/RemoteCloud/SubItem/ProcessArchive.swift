@@ -27,6 +27,10 @@ class ArchiveBridge: @unchecked Sendable {
     
     deinit {
         self.stream?.isLive = false
+        if self.sendBuffer != nil {
+            self.sendBuffer?.deallocate()
+            self.sendBuffer = nil
+        }
     }
     
     func setStream(_ stream: RemoteStream) async {
@@ -77,12 +81,15 @@ class ArchiveBridge: @unchecked Sendable {
                         myself.sendBuffer?.deallocate()
                         myself.sendBuffer = nil
                     }
-                    myself.offset += Int64(buf.count)
-                    myself.sendBuffer = UnsafeMutableRawBufferPointer.allocate(byteCount: buf.count, alignment: 32)
-                    buf.withUnsafeBytes { ptr in
-                        _ = memcpy(myself.sendBuffer?.baseAddress!, ptr.baseAddress!, buf.count)
+                    if buf.isEmpty {
+                        buffer?.pointee = nil
+                        return 0
                     }
-                    buffer?.pointee = UnsafeRawPointer(myself.sendBuffer?.baseAddress)
+                    myself.offset += Int64(buf.count)
+                    let rawBuf = UnsafeMutableRawBufferPointer.allocate(byteCount: buf.count, alignment: 32)
+                    buf.copyBytes(to: rawBuf)
+                    myself.sendBuffer = rawBuf
+                    buffer?.pointee = UnsafeRawPointer(rawBuf.baseAddress)
                     return la_ssize_t(buf.count)
                 }
             }
@@ -167,68 +174,72 @@ func processArchive(item: RemoteItem) async -> [String: (size: Int64, mdate: Dat
     return await withTaskCancellationHandler {
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let a = archive_read_new()
-                archive_read_support_format_all(a)
-                archive_read_support_filter_all(a)
-                var filelist: [String: (size: Int64, mdate: Date, cdata: Date)] = [:]
-                archive_read_set_callback_data(a, bridge.selfref);
-                archive_read_set_open_callback(a, bridge.archive_open_callback);
-                archive_read_set_read_callback(a, bridge.archive_read_callback);
-                archive_read_set_skip_callback(a, bridge.archive_skip_callback);
-                archive_read_set_seek_callback(a, bridge.archive_seek_callback);
-                archive_read_set_close_callback(a, bridge.archive_close_callback);
-                if archive_read_open1(a) == ARCHIVE_OK {
+                withExtendedLifetime(bridge) {
+                    var filelist: [String: (size: Int64, mdate: Date, cdata: Date)] = [:]
+                    guard let a = archive_read_new() else {
+                        continuation.resume(returning: filelist)
+                        return
+                    }
                     defer {
                         if let s = archive_error_string(a) {
                             print(String(cString: s))
                         }
                         archive_read_free(a)
                     }
-                    var entry: OpaquePointer?
-                    while (ARCHIVE_WARN...ARCHIVE_OK ~= archive_read_next_header(a, &entry)) {
-                        if flag.isCancelled {
-                            continuation.resume(returning: filelist)
-                            return
-                        }
-                        guard let name = archive_entry_pathname(entry) else {
-                            continue
-                        }
-                        var pathname = ""
-                        if let utf8name = String(cString: name, encoding: .utf8) {
-                            pathname = utf8name
-                        }
-                        else if let sjisname = String(cString: name, encoding: .shiftJIS) {
-                            pathname = sjisname
-                        }
-                        else if let eucname = String(cString: name, encoding: .japaneseEUC) {
-                            pathname = eucname
-                        }
-                        if archive_entry_filetype(entry) & S_IFDIR > 0 {
-                            let mdate_t = Double(archive_entry_mtime(entry)) + Double(archive_entry_mtime_nsec(entry)) / 1_000_000_000.0
-                            let cdate_t = Double(archive_entry_birthtime(entry)) + Double(archive_entry_birthtime_nsec(entry)) / 1_000_000_000.0
-                            filelist[pathname] = (0, Date(timeIntervalSince1970: mdate_t), Date(timeIntervalSince1970: cdate_t))
-                        }
-                        else if archive_entry_filetype(entry) & S_IFREG > 0 {
-                            let size = archive_entry_size(entry)
-                            let mdate_t = Double(archive_entry_mtime(entry)) + Double(archive_entry_mtime_nsec(entry)) / 1_000_000_000.0
-                            let cdate_t = Double(archive_entry_birthtime(entry)) + Double(archive_entry_birthtime_nsec(entry)) / 1_000_000_000.0
-                            filelist[pathname] = (size, Date(timeIntervalSince1970: mdate_t), Date(timeIntervalSince1970: cdate_t))
-                        }
-                    }
-                }
-                for key in filelist.keys {
-                    let comp = key.components(separatedBy: "/").filter({ !$0.isEmpty })
-                    if comp.count > 1 {
-                        for i in 1..<comp.count {
-                            let parentDir = comp.dropLast(i).joined(separator: "/") + "/"
-                            if filelist[parentDir] == nil {
-                                filelist[parentDir] = (0, Date(timeIntervalSince1970: 0), Date(timeIntervalSince1970: 0))
+                    archive_read_support_format_all(a)
+                    archive_read_support_filter_all(a)
+                    archive_read_set_callback_data(a, bridge.selfref)
+                    archive_read_set_open_callback(a, bridge.archive_open_callback)
+                    archive_read_set_read_callback(a, bridge.archive_read_callback)
+                    archive_read_set_skip_callback(a, bridge.archive_skip_callback)
+                    archive_read_set_seek_callback(a, bridge.archive_seek_callback)
+                    archive_read_set_close_callback(a, bridge.archive_close_callback)
+                    if archive_read_open1(a) == ARCHIVE_OK {
+                        var entry: OpaquePointer?
+                        while (ARCHIVE_WARN...ARCHIVE_OK ~= archive_read_next_header(a, &entry)) {
+                            if flag.isCancelled {
+                                continuation.resume(returning: filelist)
+                                return
+                            }
+                            guard let name = archive_entry_pathname(entry) else {
+                                continue
+                            }
+                            var pathname = ""
+                            if let utf8name = String(cString: name, encoding: .utf8) {
+                                pathname = utf8name
+                            }
+                            else if let sjisname = String(cString: name, encoding: .shiftJIS) {
+                                pathname = sjisname
+                            }
+                            else if let eucname = String(cString: name, encoding: .japaneseEUC) {
+                                pathname = eucname
+                            }
+                            if archive_entry_filetype(entry) & S_IFDIR > 0 {
+                                let mdate_t = Double(archive_entry_mtime(entry)) + Double(archive_entry_mtime_nsec(entry)) / 1_000_000_000.0
+                                let cdate_t = Double(archive_entry_birthtime(entry)) + Double(archive_entry_birthtime_nsec(entry)) / 1_000_000_000.0
+                                filelist[pathname] = (0, Date(timeIntervalSince1970: mdate_t), Date(timeIntervalSince1970: cdate_t))
+                            }
+                            else if archive_entry_filetype(entry) & S_IFREG > 0 {
+                                let size = archive_entry_size(entry)
+                                let mdate_t = Double(archive_entry_mtime(entry)) + Double(archive_entry_mtime_nsec(entry)) / 1_000_000_000.0
+                                let cdate_t = Double(archive_entry_birthtime(entry)) + Double(archive_entry_birthtime_nsec(entry)) / 1_000_000_000.0
+                                filelist[pathname] = (size, Date(timeIntervalSince1970: mdate_t), Date(timeIntervalSince1970: cdate_t))
                             }
                         }
                     }
+                    for key in filelist.keys {
+                        let comp = key.components(separatedBy: "/").filter({ !$0.isEmpty })
+                        if comp.count > 1 {
+                            for i in 1..<comp.count {
+                                let parentDir = comp.dropLast(i).joined(separator: "/") + "/"
+                                if filelist[parentDir] == nil {
+                                    filelist[parentDir] = (0, Date(timeIntervalSince1970: 0), Date(timeIntervalSince1970: 0))
+                                }
+                            }
+                        }
+                    }
+                    continuation.resume(returning: filelist)
                 }
-                continuation.resume(returning: filelist)
-                return
             }
         }
     } onCancel: {
@@ -242,56 +253,67 @@ func getDataFromArchive(item: RemoteItem, file: String) async -> Data? {
     return await withTaskCancellationHandler {
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let a = archive_read_new()
-                archive_read_support_format_all(a)
-                archive_read_support_filter_all(a)
-                archive_read_set_callback_data(a, bridge.selfref);
-                archive_read_set_open_callback(a, bridge.archive_open_callback);
-                archive_read_set_read_callback(a, bridge.archive_read_callback);
-                archive_read_set_skip_callback(a, bridge.archive_skip_callback);
-                archive_read_set_seek_callback(a, bridge.archive_seek_callback);
-                archive_read_set_close_callback(a, bridge.archive_close_callback);
-                if archive_read_open1(a) == ARCHIVE_OK {
+                withExtendedLifetime(bridge) {
+                    guard let a = archive_read_new() else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
                     defer {
                         archive_read_free(a)
                     }
-                    var entry: OpaquePointer?
-                    while (ARCHIVE_WARN...ARCHIVE_OK ~= archive_read_next_header(a, &entry)) {
-                        if flag.isCancelled {
-                            continuation.resume(returning: nil)
-                            return
-                        }
-                        guard let name = archive_entry_pathname(entry) else {
-                            continue
-                        }
-                        var pathname = ""
-                        if let utf8name = String(cString: name, encoding: .utf8) {
-                            pathname = utf8name
-                        }
-                        else if let sjisname = String(cString: name, encoding: .shiftJIS) {
-                            pathname = sjisname
-                        }
-                        else if let eucname = String(cString: name, encoding: .japaneseEUC) {
-                            pathname = eucname
-                        }
-                        if file == pathname {
-                            var data = Data()
-                            var buf = [UInt8](repeating: 0, count: 16384)
-                            while true {
-                                let readLength = archive_read_data(a, &buf, buf.count)
-                                if readLength < 0 { break }
-                                data.append(&buf, count: readLength)
-                                if readLength < buf.count {
-                                    break
-                                }
+                    archive_read_support_format_all(a)
+                    archive_read_support_filter_all(a)
+                    archive_read_set_callback_data(a, bridge.selfref)
+                    archive_read_set_open_callback(a, bridge.archive_open_callback)
+                    archive_read_set_read_callback(a, bridge.archive_read_callback)
+                    archive_read_set_skip_callback(a, bridge.archive_skip_callback)
+                    archive_read_set_seek_callback(a, bridge.archive_seek_callback)
+                    archive_read_set_close_callback(a, bridge.archive_close_callback)
+                    if archive_read_open1(a) == ARCHIVE_OK {
+                        var entry: OpaquePointer?
+                        while (ARCHIVE_WARN...ARCHIVE_OK ~= archive_read_next_header(a, &entry)) {
+                            if flag.isCancelled {
+                                continuation.resume(returning: nil)
+                                return
                             }
-                            continuation.resume(returning: data)
-                            return
+                            guard let name = archive_entry_pathname(entry) else {
+                                continue
+                            }
+                            var pathname = ""
+                            if let utf8name = String(cString: name, encoding: .utf8) {
+                                pathname = utf8name
+                            }
+                            else if let sjisname = String(cString: name, encoding: .shiftJIS) {
+                                pathname = sjisname
+                            }
+                            else if let eucname = String(cString: name, encoding: .japaneseEUC) {
+                                pathname = eucname
+                            }
+                            if file == pathname {
+                                var data = Data()
+                                var buf = [UInt8](repeating: 0, count: 16384)
+                                while true {
+                                    if flag.isCancelled {
+                                        continuation.resume(returning: nil)
+                                        return
+                                    }
+                                    let readLength = archive_read_data(a, &buf, buf.count)
+                                    if readLength == 0 {
+                                        break
+                                    }
+                                    if readLength < 0 {
+                                        continuation.resume(returning: nil)
+                                        return
+                                    }
+                                    data.append(&buf, count: readLength)
+                                }
+                                continuation.resume(returning: data)
+                                return
+                            }
                         }
                     }
+                    continuation.resume(returning: nil)
                 }
-                continuation.resume(returning: nil)
-                return
             }
         }
     } onCancel: {

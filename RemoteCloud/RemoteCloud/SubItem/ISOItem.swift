@@ -34,6 +34,10 @@ public class ISORemoteItem: RemoteSubItem {
         baseStream = await self.baseItem.open()
     }
     
+    deinit {
+        baseStream?.isLive = false
+    }
+    
     class func Create(from item: RemoteItem) async -> RemoteItem? {
         let itemid = item.id
         let storage = item.storage
@@ -44,6 +48,9 @@ public class ISORemoteItem: RemoteSubItem {
         }
         
         let stream = await item.open()
+        defer {
+            stream.isLive = false
+        }
         guard let PVD = try? await stream.read(position: 0x8000, length: 2048),
               PVD.count == 2048 else {
             return item
@@ -63,10 +70,11 @@ public class ISORemoteItem: RemoteSubItem {
             return item
         }
         
-        let rootLBN = PVD[(pvdStart + 158)..<(pvdStart + 162)].withUnsafeBytes { $0.load(as: UInt32.self) }
-        let rootSize = PVD[(pvdStart + 166)..<(pvdStart + 170)].withUnsafeBytes { $0.load(as: UInt32.self) }
+        let rootLBN = PVD.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 158, as: UInt32.self).littleEndian }
+        let rootSize = PVD.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 166, as: UInt32.self).littleEndian }
         
-        let allFiles = await walkDirectory(stream: stream, lbn: rootLBN, size: rootSize, currentPath: "/")
+        var visited: Set<UInt32> = [rootLBN]
+        let allFiles = await walkDirectory(stream: stream, lbn: rootLBN, size: rootSize, currentPath: "/", visited: &visited)
         
         let cDate = item.cDate
         let mDate = item.mDate
@@ -113,10 +121,10 @@ public class ISORemoteItem: RemoteSubItem {
         return item
     }
     
-    private class func walkDirectory(stream: RemoteStream, lbn: UInt32, size: UInt32, currentPath: String) async -> [ISOFile] {
+    private class func walkDirectory(stream: RemoteStream, lbn: UInt32, size: UInt32, currentPath: String, visited: inout Set<UInt32>) async -> [ISOFile] {
         var foundFiles: [ISOFile] = []
         
-        guard let dirData = try? await stream.read(position: Int64(lbn) * 2048, length: Int(size)) else {
+        guard size > 0, let dirData = try? await stream.read(position: Int64(lbn) * 2048, length: Int(size)) else {
             return foundFiles
         }
         
@@ -134,15 +142,17 @@ public class ISORemoteItem: RemoteSubItem {
                 continue
             }
             
-            guard cursor + recordLength <= endIndex else { break }
+            guard recordLength >= 33, cursor + recordLength <= endIndex else { break }
             
-            let fileLBN = dirData[(cursor + 2)..<(cursor + 6)].withUnsafeBytes { $0.load(as: UInt32.self) }
-            let fileSize = dirData[(cursor + 10)..<(cursor + 14)].withUnsafeBytes { $0.load(as: UInt32.self) }
+            let relativeOffset = cursor - startIndex
+            let fileLBN = dirData.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: relativeOffset + 2, as: UInt32.self).littleEndian }
+            let fileSize = dirData.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: relativeOffset + 10, as: UInt32.self).littleEndian }
             
             let flags = dirData[cursor + 25]
             let isDirectory = (flags & 0x02) != 0
             
             let nameLength = Int(dirData[cursor + 32])
+            guard 33 + nameLength <= recordLength else { break }
             let nameData = dirData[(cursor + 33)..<(cursor + 33 + nameLength)]
             var fileName = ""
             
@@ -163,8 +173,10 @@ public class ISORemoteItem: RemoteSubItem {
                 if isDirectory {
                     let newDir = ISOFile(path: fullPath, offset: -1, length: 0)
                     foundFiles.append(newDir)
-                    let subFiles = await walkDirectory(stream: stream, lbn: fileLBN, size: fileSize, currentPath: fullPath + "/")
-                    foundFiles.append(contentsOf: subFiles)
+                    if visited.insert(fileLBN).inserted {
+                        let subFiles = await walkDirectory(stream: stream, lbn: fileLBN, size: fileSize, currentPath: fullPath + "/", visited: &visited)
+                        foundFiles.append(contentsOf: subFiles)
+                    }
                 } else {
                     let fileOffset = Int64(fileLBN) * 2048
                     let newFile = ISOFile(path: fullPath, offset: fileOffset, length: Int(fileSize))

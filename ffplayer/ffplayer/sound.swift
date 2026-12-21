@@ -16,7 +16,19 @@ class AudioQueuePlayer {
     static let shared = AudioQueuePlayer()
     let sampleRate = 48000.0
     
-    var isPlay = false
+    /// what the player wants (set at once by play() / stop()); the audio unit follows it on `queue`
+    var isPlay: Bool {
+        get { lock.withLock { wantPlay } }
+        set { lock.withLock { wantPlay = newValue } }
+    }
+    private let lock = NSLock()
+    private var wantPlay = false
+    /// state of the audio unit itself: touched only on `queue`
+    private var running = false
+    /// start and stop of the audio unit in the order they were asked for.
+    /// (a stop running late on its own thread used to stop the unit after the next play() had started it:
+    ///  no sound while the player believed it was playing)
+    private let queue = DispatchQueue(label: "info.lithium03.ffplayer.audiounit")
     
     var onLoadData: ((UnsafeMutablePointer<Float>?, Int) -> Double)?
     var pts: Double = 0.0
@@ -81,9 +93,9 @@ class AudioQueuePlayer {
             return
         }
         isPlay = true
-        guard AudioOutputUnitStart(audioUnit!) == noErr else {
-            isPlay = false
-            return
+        // waits: the caller reads isPlay to know whether the start worked
+        queue.sync {
+            apply()
         }
     }
     
@@ -92,11 +104,27 @@ class AudioQueuePlayer {
             return
         }
         isPlay = false
-        Task.detached { [weak self] in
-            guard let audioUnit = self?.audioUnit else { return }
-            guard AudioOutputUnitStop(audioUnit) == noErr else {
-                return
+        // does not wait: stopping the unit waits for the render callback
+        queue.async { [weak self] in
+            self?.apply()
+        }
+    }
+    
+    /// make the audio unit match isPlay. Only on `queue`.
+    private func apply() {
+        guard let audioUnit else { return }
+        let want = isPlay
+        if want && !running {
+            if AudioOutputUnitStart(audioUnit) == noErr {
+                running = true
             }
+            else {
+                isPlay = false
+            }
+        }
+        else if !want && running {
+            AudioOutputUnitStop(audioUnit)
+            running = false
         }
     }
 }

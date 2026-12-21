@@ -1,21 +1,23 @@
+[日本語](README.ja.md)
+
 # CryptCloudViewer
 This repository is source code of iOS app "CryptCloudViewer"
 https://itunes.apple.com/us/app/cryptcloudviewer/id1458528598
 
-## description
-This app is iOS cloud viewer with keeping encrypted. App supports device folders and remote storages: Google Drive, Dropbox, OneDrive, pCloud, Filen.io, Drime, S3, WebDAV, SFTP and Samba. Available encryption: rclone, CarotDAV, Cryptomator and gocryptfs. This app can play media files with keeping encrypted. In addition, this app can play non-native media files (ex. mpeg2) with software decoder. You can edit your cloud storages: upload, make folder, rename, move, delete items.
+## Description
+This app is iOS cloud viewer on-the-fly without saving decrypted files. App supports device folders and remote storages: Google Drive, Dropbox, OneDrive, pCloud, Filen.io, Drime, S3, WebDAV, SFTP and Samba. Available encryption: rclone, CarotDAV, Cryptomator and gocryptfs. This app can play media files with keeping encrypted. In addition, this app can play non-native media files (ex. mpeg2) with software decoder. You can edit your cloud storages: upload, make folder, rename, move, delete items.
 
-In version 1.4.0, Chromecast support added. Please keep the app foreground and not lock the device while casting to Chromecast.
+In version 1.4.0, Chromecast support added.
 
-In version 2.0.0, rewrite for iOS26 and broken features fix. Support OS is swiched to >=iOS26. Background upload, download and cast play is available in setting menu.
+In version 2.0.0, rewrite for iOS26 and broken features fix. Support OS is switched to >=iOS26. Background upload, download and cast play is available in setting menu.
 
-## video
+## Video
 [![YouTube](https://img.youtube.com/vi/BelQr_-3t7c/maxresdefault.jpg)](https://www.youtube.com/watch?v=BelQr_-3t7c)
 
-## how to compile
+## How to compile
 if you did not set up, run these commands.
 
-### prepare submodules
+### Prepare submodules
 ```bash
 cd ccViewer
 git submodule update --init --recursive
@@ -25,7 +27,7 @@ cd library
 ./build.sh
 ```
 
-### prepare depencency
+### Prepare dependencies
 
 ```bash
 ./chromecast.sh
@@ -35,7 +37,7 @@ cd work
 ./build.sh
 ```
 
-### open with Xcode and compile
+### Open with Xcode and compile
 1. open workspace "CryptCloudViewer.xcworkspace"
 2. select scheme "CryptCloudViewer" and build
 
@@ -78,3 +80,12 @@ The target fails with an actionable error if the built app is missing, so run `m
 
 ## Help
 https://lithium03.info/ios/ccViewer.en.html (English)
+
+## Support / Donate
+
+If you find CryptCloudViewer useful, Bitcoin donations are always appreciated!
+
+* **Lightning:** `movablebull37@walletofsatoshi.com`
+* **Bitcoin (On-chain):** `bc1qxezwtsucq76g7g6he3xhu7fzvhtjat6kc239qd`
+* **Bitcoin (BIP47 / PayNym):** `PM8TJiQPCXVznCx3vv1k37F1TVqBhixXFUkws9L7MaB44Yp7GqZ7sXEM5Gy8rypKfVDWTyUuiQMazmsYv3LgvQsVVWM3znSuu1MS4kR4G9YmW538iF31`
+

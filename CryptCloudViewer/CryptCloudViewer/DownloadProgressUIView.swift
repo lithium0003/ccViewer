@@ -105,7 +105,9 @@ class DownloadProgressManeger {
         
         func add(url: URL, name: String) {
             cancelList.remove(url)
-            urls.append(url)
+            if !urls.contains(url) {
+                urls.append(url)
+            }
             names[url] = name
             progress[url] = 0
         }
@@ -113,7 +115,9 @@ class DownloadProgressManeger {
         func delete(url: URL) {
             progress.removeValue(forKey: url)
             names.removeValue(forKey: url)
-            urls.remove(at: urls.firstIndex(of: url)!)
+            if let index = urls.firstIndex(of: url) {
+                urls.remove(at: index)
+            }
             cancelList.remove(url)
         }
         
@@ -127,6 +131,26 @@ class DownloadProgressManeger {
     }
     public let progressManeger = ProgressManeger()
 
+    private nonisolated static func writeAll(to stream: OutputStream, data: Data) -> Bool {
+        if data.isEmpty {
+            return true
+        }
+        return data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                return false
+            }
+            var written = 0
+            while written < rawBuffer.count {
+                let n = stream.write(base.advanced(by: written), maxLength: rawBuffer.count - written)
+                if n <= 0 {
+                    return false
+                }
+                written += n
+            }
+            return true
+        }
+    }
+
     @concurrent
     public func download_mac(outUrl: URL, item: RemoteItem) async {
         await progressManeger.add(url: outUrl, name: item.name)
@@ -138,35 +162,43 @@ class DownloadProgressManeger {
             }
         }
         let stream = await item.open()
+        defer {
+            stream.isLive = false
+        }
         do {
             try? FileManager.default.removeItem(at: outUrl)
-            guard let outfile = OutputStream(url: outUrl, append: true) else {
-                return
-            }
-            outfile.open()
-            defer {
-                outfile.close()
-            }
-            var offset = 0
-            while offset < Int(item.size) {
-                let len = min(32*1024*1024, Int(item.size) - offset)
-                guard let data = try await stream.read(position: Int64(offset), length: len, onProgress: { [self] pos in
-                    if await progressManeger.isCenceled(url: outUrl) {
-                        throw CancellationError()
-                    }
-                }) else {
-                    try? FileManager.default.removeItem(at: outUrl)
+            var succeeded = false
+            do {
+                guard let outfile = OutputStream(url: outUrl, append: true) else {
                     return
                 }
-                data.withUnsafeBytes { ptr in
-                    _ = outfile.write(ptr.baseAddress!, maxLength: data.count)
+                outfile.open()
+                defer {
+                    outfile.close()
                 }
-                offset += data.count
-                let p = min(1, Double(offset) / Double(item.size))
-                await progressManeger.setProgress(url: outUrl, p: p)
-                await subject.send(progressManeger.count)
+                var offset = 0
+                while offset < Int(item.size) {
+                    let len = min(32*1024*1024, Int(item.size) - offset)
+                    guard let data = try await stream.read(position: Int64(offset), length: len, onProgress: { [self] pos in
+                        if await progressManeger.isCenceled(url: outUrl) {
+                            throw CancellationError()
+                        }
+                    }), !data.isEmpty else {
+                        break
+                    }
+                    guard Self.writeAll(to: outfile, data: data) else {
+                        break
+                    }
+                    offset += data.count
+                    let p = min(1, Double(offset) / Double(item.size))
+                    await progressManeger.setProgress(url: outUrl, p: p)
+                    await subject.send(progressManeger.count)
+                }
+                if offset == Int(item.size), await !progressManeger.isCenceled(url: outUrl) {
+                    succeeded = true
+                }
             }
-            if await progressManeger.isCenceled(url: outUrl) {
+            if !succeeded {
                 try? FileManager.default.removeItem(at: outUrl)
                 return
             }
@@ -175,8 +207,8 @@ class DownloadProgressManeger {
         }
         catch {
             print(error)
+            try? FileManager.default.removeItem(at: outUrl)
         }
-        stream.isLive = false
     }
     
     @concurrent
@@ -220,43 +252,47 @@ class DownloadProgressManeger {
                     
                     do {
                         try? FileManager.default.removeItem(at: outUrl)
-                        guard let outfile = OutputStream(url: outUrl, append: true) else {
-                            wasExpired = true
-                            throw CancellationError()
-                        }
-                        outfile.open()
-                        
-                        var offset = 0
-                        while !wasExpired, offset < Int(item.size) {
-                            let len = min(1*1024*1024, Int(item.size) - offset)
-                            guard let data = try await stream.read(position: Int64(offset), length: len, onProgress: { [self] pos in
-                                if await progressManeger.isCenceled(url: outUrl) || wasExpired {
-                                    throw CancellationError()
-                                }
-                            }) else {
+                        do {
+                            guard let outfile = OutputStream(url: outUrl, append: true) else {
                                 wasExpired = true
                                 throw CancellationError()
                             }
-                            
-                            data.withUnsafeBytes { ptr in
-                                if let baseAddress = ptr.baseAddress {
-                                    _ = outfile.write(baseAddress, maxLength: data.count)
-                                }
+                            outfile.open()
+                            defer {
+                                outfile.close()
                             }
-                            offset += data.count
                             
-                            let p = min(1, Double(offset) / Double(item.size))
-                            await progressManeger.setProgress(url: outUrl, p: p)
-                            await subject.send(progressManeger.count)
-                            progress.completedUnitCount = Int64(offset)
-                            let formattedProgress = String(format: "%.2f", progress.fractionCompleted * 100)
-                            task.updateTitle(task.title, subtitle: "Downloaded \(formattedProgress)%")
-                        }
-                        outfile.close()
-                        
-                        if await progressManeger.isCenceled(url: outUrl) {
-                            wasExpired = true
-                            throw CancellationError()
+                            var offset = 0
+                            while !wasExpired, offset < Int(item.size) {
+                                let len = min(1*1024*1024, Int(item.size) - offset)
+                                guard let data = try await stream.read(position: Int64(offset), length: len, onProgress: { [self] pos in
+                                    if await progressManeger.isCenceled(url: outUrl) || wasExpired {
+                                        throw CancellationError()
+                                    }
+                                }), !data.isEmpty else {
+                                    wasExpired = true
+                                    throw CancellationError()
+                                }
+                                
+                                guard Self.writeAll(to: outfile, data: data) else {
+                                    wasExpired = true
+                                    throw CancellationError()
+                                }
+                                offset += data.count
+                                
+                                let p = min(1, Double(offset) / Double(item.size))
+                                await progressManeger.setProgress(url: outUrl, p: p)
+                                await subject.send(progressManeger.count)
+                                progress.completedUnitCount = Int64(offset)
+                                let formattedProgress = String(format: "%.2f", progress.fractionCompleted * 100)
+                                task.updateTitle(task.title, subtitle: "Downloaded \(formattedProgress)%")
+                            }
+                            
+                            let isCanceled = await progressManeger.isCenceled(url: outUrl)
+                            if offset < Int(item.size) || isCanceled {
+                                wasExpired = true
+                                throw CancellationError()
+                            }
                         }
                         
                         await progressManeger.setProgress(url: outUrl, p: 1)
@@ -288,6 +324,7 @@ class DownloadProgressManeger {
             } catch {
                 print("Failed to submit request: \(error)")
                 try? FileManager.default.removeItem(at: outUrl)
+                return
             }
             await semaphore.wait()
         }

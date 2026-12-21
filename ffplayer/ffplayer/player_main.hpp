@@ -52,6 +52,28 @@ double load_sound(void *arg, float *buffer, int num_packets);
 void *get_object(void *arg);
 void set_object(void *arg, void *ptr);
 
+// Decode one key frame of the best video stream (or the attached cover picture) as RGBA.
+// position: where to take the frame, as a ratio of the duration (0...1).
+// max_size: the longer side of the result in pixels.
+// probe_size: bytes ffmpeg may read to find the streams (0: default of ffmpeg).
+// robust: 0 decodes a key frame alone (least reading). 1 analyzes longer and decodes the packets in order
+//         until a picture comes out: for streams the fast way fails on (field pictures, key frames not marked).
+// rotation: clockwise angle in degrees (0, 90, 180, 270) the picture must be rotated by to be shown upright.
+// Returns 0 and a buffer to release with free_thumbnail(), or a negative value.
+int make_thumbnail(void *opaque,
+                   int(*read_packet)(void *opaque, unsigned char *buf, int buf_size),
+                   int64_t(*seek)(void *opaque, int64_t offset, int whence),
+                   double position,
+                   int max_size,
+                   int64_t probe_size,
+                   int robust,
+                   unsigned char **out,
+                   int *width,
+                   int *height,
+                   int *linesize,
+                   int *rotation);
+void free_thumbnail(unsigned char *buf);
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */

@@ -8,7 +8,11 @@
 
 #include "converter_main.h"
 
+#include <pthread.h>
+#include <string.h>
+
 #include "libavformat/avformat.h"
+#include "libavutil/mem.h"
 
 #include "converter_param.h"
 
@@ -19,6 +23,25 @@ extern AVPacket abort_pkt;
 const char *FLUSH_STR = "FLUSH";
 const char *EOF_STR = "EOF";
 const char *ABORT_STR = "ABORT";
+
+static pthread_once_t special_pkt_once = PTHREAD_ONCE_INIT;
+
+static void init_special_packet(AVPacket *pkt, const char *str)
+{
+    size_t len = strlen(str) + 1;
+    uint8_t *buf = (uint8_t *)av_mallocz(len + AV_INPUT_BUFFER_PADDING_SIZE);
+    if (buf) {
+        memcpy(buf, str, len);
+        av_packet_from_data(pkt, buf, (int)len);
+    }
+}
+
+static void init_all_special_packets(void)
+{
+    init_special_packet(&flush_pkt, FLUSH_STR);
+    init_special_packet(&eof_pkt, EOF_STR);
+    init_special_packet(&abort_pkt, ABORT_STR);
+}
 
 int averror_eof = AVERROR_EOF;
 int averror_exit = AVERROR_EXIT;
@@ -70,9 +93,7 @@ int run_play(void *arg)
     
     setParam(param);
 
-    av_packet_from_data(&flush_pkt, (uint8_t *)FLUSH_STR, (int)strlen(FLUSH_STR));
-    av_packet_from_data(&eof_pkt, (uint8_t *)EOF_STR, (int)strlen(EOF_STR));
-    av_packet_from_data(&abort_pkt, (uint8_t *)ABORT_STR, (int)strlen(ABORT_STR));
+    pthread_once(&special_pkt_once, init_all_special_packets);
     
     createParseThread(param);
     

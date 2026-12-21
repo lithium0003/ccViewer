@@ -141,7 +141,12 @@ class UploadProgressManeger {
         
         func add(url: URL, name: String) {
             cancelList.remove(url)
-            urls.append(url)
+            if let failedIdx = failedUrls.firstIndex(of: url) {
+                failedUrls.remove(at: failedIdx)
+            }
+            if !urls.contains(url) {
+                urls.append(url)
+            }
             names[url] = name
             progress[url] = 0
         }
@@ -160,7 +165,9 @@ class UploadProgressManeger {
         
         func error(url: URL) {
             progress.removeValue(forKey: url)
-            urls.remove(at: urls.firstIndex(of: url)!)
+            if let index = urls.firstIndex(of: url) {
+                urls.remove(at: index)
+            }
             cancelList.remove(url)
             if !failedUrls.contains(url) {
                 failedUrls.append(url)
@@ -191,7 +198,7 @@ class UploadProgressManeger {
                 if await progressManeger.isCenceled(url: url) {
                     throw CancellationError()
                 }
-                let p = Double(current) / Double(total)
+                let p = total > 0 ? min(1, Double(current) / Double(total)) : 1.0
                 await progressManeger.setProgress(url: url, p: p)
                 await subject.send(progressManeger.count)
             }
@@ -252,11 +259,11 @@ class UploadProgressManeger {
                             if wasExpired {
                                 throw CancellationError()
                             }
-                            progress.totalUnitCount = total
-                            progress.completedUnitCount = current
+                            progress.totalUnitCount = max(1, total)
+                            progress.completedUnitCount = total > 0 ? min(current, total) : 1
                             let formattedProgress = String(format: "%.2f", progress.fractionCompleted * 100)
                             task.updateTitle(task.title, subtitle: "Uploaded \(formattedProgress)%")
-                            let p = Double(current) / Double(total)
+                            let p = total > 0 ? min(1, Double(current) / Double(total)) : 1.0
                             await progressManeger.setProgress(url: url, p: p)
                             await subject.send(progressManeger.count)
                         }
@@ -289,6 +296,10 @@ class UploadProgressManeger {
                 try BGTaskScheduler.shared.submit(request)
             } catch {
                 print("Failed to submit request: \(error)")
+                await progressManeger.add(url: url, name: uploadname)
+                await progressManeger.error(url: url)
+                await subject.send(progressManeger.count)
+                return
             }
             await semaphore.wait()
         }

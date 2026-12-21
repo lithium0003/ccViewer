@@ -38,6 +38,10 @@ public class CueSheetRemoteItem: RemoteSubItem {
         self.wavStream = await self.wavitem.open()
     }
     
+    deinit {
+        wavStream?.isLive = false
+    }
+    
     class func Create(from item: RemoteItem) async -> RemoteItem? {
         let context = CloudFactory.shared.data.backgroundContext
         let itemid = item.id
@@ -48,7 +52,9 @@ public class CueSheetRemoteItem: RemoteSubItem {
         }
         
         let stream = await item.open()
-        guard let data = try? await stream.read() else {
+        let data = try? await stream.read()
+        stream.isLive = false
+        guard let data else {
             return item
         }
         guard let cue = CueSheet(data: data) else {
@@ -73,6 +79,9 @@ public class CueSheetRemoteItem: RemoteSubItem {
             return item
         }
         let wavstream = await wavitem.open()
+        defer {
+            wavstream.isLive = false
+        }
         guard let wavFile = await RemoteWaveFile(stream: wavstream, size: wavitem.size) else {
             await wavitem.cancel()
             return item
@@ -198,6 +207,9 @@ public class CueSheetStream: SlotStream {
     override func fillHeader() async {
         let frames = remote.subend - remote.substart
         let stream = await remote.wavitem.open()
+        defer {
+            stream.isLive = false
+        }
         guard let wavfile = await RemoteWaveFile(stream: stream, size: remote.wavitem.size) else {
             await setError()
             await super.fillHeader()

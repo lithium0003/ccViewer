@@ -7,7 +7,7 @@ https://itunes.apple.com/jp/app/cryptcloudviewer/id1458528598
 ## 説明
 暗号化したまま閲覧できるクラウドビューワです。端末のフォルダに加えて、クラウドストレージ: Google Drive, Dropbox, OneDrive, pCloud, Filen.io, Drime, S3, WebDAV, SFTP, Samba、暗号化: rclone, CarotDAV, Cryptomator, gocryptfs に対応しています。iPhoneで再生できるメディアファイルの他、ソフトウエアデコードによりmpeg2等の動画も再生できます。クラウドストレージのファイルを編集することも可能です(アップロード、フォルダ作成、リネーム、移動、削除)。また、端末で自動的にエンコードを行い、Chromecastでデバイスに送信することが可能です。
 
-Ver 1.4.0より、Chromecastをサポートしました。ただしキャスト中は、アプリを切り替えたり画面ロックを行うことができません。
+Ver 1.4.0より、Chromecastをサポートしました。
 
 Ver 2.0.0より、サポートOSをiOS26以降にしました。設定でONにすることにより、バックグラウンドでダウンロード、アップロード、キャストが可能になりました。
 
@@ -52,3 +52,12 @@ cd work
 
 ## ヘルプ
 https://lithium03.info/ios/ccViewer.ja.html (日本語)
+
+## サポート・寄付
+
+CryptCloudViewerがお役に立ちましたら、Bitcoinでの寄付をいただけると嬉しいです。
+
+* **Lightning:** `movablebull37@walletofsatoshi.com`
+* **Bitcoin (オンチェーン):** `bc1qxezwtsucq76g7g6he3xhu7fzvhtjat6kc239qd`
+* **Bitcoin (BIP47 / PayNym):** `PM8TJiQPCXVznCx3vv1k37F1TVqBhixXFUkws9L7MaB44Yp7GqZ7sXEM5Gy8rypKfVDWTyUuiQMazmsYv3LgvQsVVWM3znSuu1MS4kR4G9YmW538iF31`
+

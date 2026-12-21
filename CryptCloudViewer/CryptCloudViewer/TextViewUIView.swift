@@ -467,13 +467,15 @@ struct TextViewUIView: View {
                     else if ext == "md" || ext == "markdown" {
                         let currentLang = Locale.current.language.languageCode?.identifier ?? "en"
                         let base64Text = txt.data(using: .utf8)?.base64EncodedString() ?? ""
+                        let nonce = UUID().uuidString
                         let htmlTemplate = """
                         <!DOCTYPE html>
                         <html lang="\(currentLang)">
                         <head>
                             <meta charset="UTF-8">
+                            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-\(nonce)'; style-src 'unsafe-inline'; img-src https: http: data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';">
                             <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-                            <script src="marked.min.js"></script>
+                            <script nonce="\(nonce)" src="marked.min.js"></script>
                             <style>
                                 body { 
                                     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; 
@@ -489,12 +491,29 @@ struct TextViewUIView: View {
                         </head>
                         <body>
                             <div id="content"></div>
-                            <script>
+                            <script nonce="\(nonce)">
                                 try {
                                     const base64Text = "\(base64Text)";
                                     const bytes = Uint8Array.from(atob(base64Text), c => c.charCodeAt(0));
                                     const source = new TextDecoder().decode(bytes);
-                                    document.getElementById('content').innerHTML = marked.parse(source);
+                                    const rawHtml = marked.parse(source);
+                                    const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
+                                    const blockedTags = 'script,iframe,frame,frameset,object,embed,applet,meta,link,base,form,style';
+                                    doc.body.querySelectorAll(blockedTags).forEach(el => el.remove());
+                                    doc.body.querySelectorAll('*').forEach(el => {
+                                        for (const attr of Array.from(el.attributes)) {
+                                            const name = attr.name.toLowerCase();
+                                            const val = attr.value.trim().toLowerCase();
+                                            if (name.startsWith('on') || name === 'srcdoc') {
+                                                el.removeAttribute(attr.name);
+                                            } else if ((name === 'href' || name === 'src' || name === 'xlink:href' || name === 'action' || name === 'formaction') &&
+                                                       (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:text/html') || val.startsWith('file:'))) {
+                                                el.removeAttribute(attr.name);
+                                            }
+                                        }
+                                    });
+                                    const container = document.getElementById('content');
+                                    container.replaceChildren(...doc.body.childNodes);
                                 } catch (e) {
                                     document.getElementById('content').innerText = "Render Error: " + e.message;
                                 }
@@ -508,16 +527,18 @@ struct TextViewUIView: View {
                     else if OpenfileUIView.codeExtensions.contains(ext) {
                         let currentLang = Locale.current.language.languageCode?.identifier ?? "en"
                         let base64Text = txt.data(using: .utf8)?.base64EncodedString() ?? ""
-                        let langName = getHighlightLanguage(from: remoteItem.ext)
+                        let langName = getHighlightLanguage(from: remoteItem.ext).filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
                         let langClass = "language-\(langName)"
+                        let nonce = UUID().uuidString
                         let codeHtmlTemplate = """
                         <!DOCTYPE html>
                         <html lang="\(currentLang)">
                         <head>
                             <meta charset="UTF-8">
+                            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-\(nonce)'; style-src 'unsafe-inline' file:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';">
                             <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
                             <link rel="stylesheet" href="xcode.min.css">
-                            <script src="highlight.min.js"></script>
+                            <script nonce="\(nonce)" src="highlight.min.js"></script>
                             <style>
                                 body { 
                                     margin: 0; 
@@ -540,7 +561,7 @@ struct TextViewUIView: View {
                         </head>
                         <body>
                             <pre><code id="code-block" class="\(langClass)"></code></pre>
-                            <script>
+                            <script nonce="\(nonce)">
                                 try {
                                     const base64Text = "\(base64Text)";
                                     const bytes = Uint8Array.from(atob(base64Text), c => c.charCodeAt(0));
