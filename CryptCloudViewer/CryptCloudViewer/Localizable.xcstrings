@@ -6,30 +6,19 @@
     },
     "\"Local\" is reserved. Choose another name." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "\"Local\" is reserved. Choose another name." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "「Local」は予約されています。別の名前を選んでください。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"Local\" is reserved. Choose another name."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「Local」は予約されています。別の名前を選んでください。"
+          }
+        }
       }
-    },
-    "**Disconnect** removes a location and its encrypted folders from this device. Remote files are not deleted." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "**Disconnect** removes a location and its encrypted folders from this device. Remote files are not deleted." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "**接続を解除**すると、その場所と中の暗号化フォルダがこのデバイスから削除されます。リモートのファイルは削除されません。" } }
-      }
-    },
-    "**Local** is always visible." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "**Local** is always visible." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "**Local**は常に表示されます。" } }
-      }
-    },
-    "**Use this folder** selects the folder that is open now." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "**Use this folder** selects the folder that is open now." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "**このフォルダを使用**で、いま開いているフォルダを選択します。" } }
-      }
-    },
-    ":" : {
-      "shouldTranslate" : false
     },
     "%@ %lld" : {
       "localizations" : {
@@ -160,6 +149,22 @@
         }
       }
     },
+    "%@ is no longer connected." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is no longer connected."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@はすでに接続されていません。"
+          }
+        }
+      }
+    },
     "%@:%@" : {
       "localizations" : {
         "en" : {
@@ -208,6 +213,54 @@
         }
       }
     },
+    "**Disconnect** removes a location and its encrypted folders from this device. Remote files are not deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**Disconnect** removes a location and its encrypted folders from this device. Remote files are not deleted."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**接続を解除**すると、その場所と中の暗号化フォルダがこのデバイスから削除されます。リモートのファイルは削除されません。"
+          }
+        }
+      }
+    },
+    "**Local** is always visible." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**Local** is always visible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**Local**は常に表示されます。"
+          }
+        }
+      }
+    },
+    "**Use this folder** selects the folder that is open now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**Use this folder** selects the folder that is open now."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**このフォルダを使用**で、いま開いているフォルダを選択します。"
+          }
+        }
+      }
+    },
     "+1" : {
       "shouldTranslate" : false
     },
@@ -220,31 +273,31 @@
     "1 MB" : {
       "shouldTranslate" : false
     },
-    "2 GB" : {
-      "shouldTranslate" : false
-    },
-    "3 GB" : {
-      "shouldTranslate" : false
-    },
-    "5 GB" : {
-      "shouldTranslate" : false
-    },
-    "5 MB" : {
-      "shouldTranslate" : false
-    },
     "10 GB" : {
       "shouldTranslate" : false
     },
     "10 MB" : {
       "shouldTranslate" : false
     },
+    "100 MB" : {
+      "shouldTranslate" : false
+    },
     "15 GB" : {
+      "shouldTranslate" : false
+    },
+    "2 GB" : {
       "shouldTranslate" : false
     },
     "20 GB" : {
       "shouldTranslate" : false
     },
+    "200 MB" : {
+      "shouldTranslate" : false
+    },
     "25 GB" : {
+      "shouldTranslate" : false
+    },
+    "3 GB" : {
       "shouldTranslate" : false
     },
     "30 GB" : {
@@ -253,37 +306,114 @@
     "40 GB" : {
       "shouldTranslate" : false
     },
+    "5 GB" : {
+      "shouldTranslate" : false
+    },
+    "5 MB" : {
+      "shouldTranslate" : false
+    },
     "50 GB" : {
       "shouldTranslate" : false
     },
     "50 MB" : {
       "shouldTranslate" : false
     },
-    "100 MB" : {
-      "shouldTranslate" : false
-    },
-    "200 MB" : {
-      "shouldTranslate" : false
-    },
     "500 MB" : {
+      "shouldTranslate" : false
+    },
+    ":" : {
       "shouldTranslate" : false
     },
     "A location named \"%@\" already exists. Choose another name." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "A location named \"%@\" already exists. Choose another name." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "「%@」という名前の場所は既にあります。別の名前を選んでください。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A location named \"%@\" already exists. Choose another name."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」という名前の場所は既にあります。別の名前を選んでください。"
+          }
+        }
+      }
+    },
+    "ARIB subtitle convert to text" : {
+      "comment" : "A toggle that lets the user choose whether to convert ARIB subtitles to plain text or display them as images.",
+      "isCommentAutoGenerated" : true,
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARIB字幕をテキストにする"
+          }
+        }
+      }
+    },
+    "Account" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アカウント"
+          }
+        }
+      }
+    },
+    "Action" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Action"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作"
+          }
+        }
       }
     },
     "Add a location" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add a location" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "場所の追加" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add a location"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所の追加"
+          }
+        }
       }
     },
     "Add location" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add location" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "場所を追加" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add location"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所を追加"
+          }
+        }
       }
     },
     "Add new storage" : {
@@ -319,6 +449,16 @@
         }
       }
     },
+    "Always visible" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常に表示"
+          }
+        }
+      }
+    },
     "App infomation" : {
       "comment" : "A section header that says \"App infomation\".",
       "isCommentAutoGenerated" : true,
@@ -341,20 +481,24 @@
         }
       }
     },
-    "ARIB subtitle convert to text" : {
-      "comment" : "A toggle that lets the user choose whether to convert ARIB subtitles to plain text or display them as images.",
-      "isCommentAutoGenerated" : true,
+    "Auth" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ARIB字幕をテキストにする"
+            "value" : "認証"
           }
         }
       }
     },
-    "Auth" : {
+    "Authentication" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentication"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
@@ -377,8 +521,34 @@
     },
     "Back" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Back" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "戻る" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "戻る"
+          }
+        }
+      }
+    },
+    "Back to credentials" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to credentials"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "認証情報に戻る"
+          }
+        }
       }
     },
     "Background task" : {
@@ -387,6 +557,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "バックグラウンド実行"
+          }
+        }
+      }
+    },
+    "Backing location: %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存先：%@"
           }
         }
       }
@@ -404,6 +584,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "互換性のない新しいバージョン"
+          }
+        }
+      }
+    },
+    "Browse" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブラウズ"
           }
         }
       }
@@ -432,8 +622,18 @@
     },
     "CarotDAV, CryptRclone, Cryptomator or gocryptfs" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "CarotDAV, CryptRclone, Cryptomator or gocryptfs" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "CarotDAV、CryptRclone、Cryptomator、gocryptfs" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CarotDAV, CryptRclone, Cryptomator or gocryptfs"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CarotDAV、CryptRclone、Cryptomator、gocryptfs"
+          }
+        }
       }
     },
     "Cast control" : {
@@ -456,46 +656,164 @@
         }
       }
     },
+    "Change folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを変更"
+          }
+        }
+      }
+    },
+    "Choose Folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを選択"
+          }
+        }
+      }
+    },
     "Choose a crypt remote" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose a crypt remote" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "crypt リモートを選択" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a crypt remote"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "crypt リモートを選択"
+          }
+        }
+      }
+    },
+    "Choose a different folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a different folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のフォルダを選択"
+          }
+        }
       }
     },
     "Choose a different provider" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose a different provider" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "別のプロバイダを選ぶ" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a different provider"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のプロバイダを選ぶ"
+          }
+        }
       }
     },
     "Choose a location you already connected, or connect a new one." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose a location you already connected, or connect a new one." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "接続済みの場所を選ぶか、新しい場所を接続します。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a location you already connected, or connect a new one."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続済みの場所を選ぶか、新しい場所を接続します。"
+          }
+        }
       }
     },
     "Choose folder" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose folder" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フォルダを選択" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを選択"
+          }
+        }
       }
     },
     "Choose the encrypted folder on this location." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose the encrypted folder on this location." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この場所にある暗号化フォルダを選択します。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the encrypted folder on this location."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この場所にある暗号化フォルダを選択します。"
+          }
+        }
       }
     },
     "Choose the encryption format and enter its credentials." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose the encryption format and enter its credentials." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "暗号化形式を選び、認証情報を入力します。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the encryption format and enter its credentials."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化形式を選び、認証情報を入力します。"
+          }
+        }
       }
     },
     "Choose the location that holds the encrypted folder." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose the location that holds the encrypted folder." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "暗号化フォルダがある場所を選択してください。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the location that holds the encrypted folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化フォルダがある場所を選択してください。"
+          }
+        }
       }
     },
     "Clear Cache" : {
@@ -504,6 +822,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "キャッシュを削除"
+          }
+        }
+      }
+    },
+    "Clear Credentials & Cache" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "認証情報とキャッシュを削除"
           }
         }
       }
@@ -520,74 +848,356 @@
         }
       }
     },
-    "Clear Credentials & Cache" : {
+    "Cloud accounts" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud accounts"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "認証情報とキャッシュを削除"
+            "value" : "クラウドアカウント"
           }
         }
       }
     },
-    "Cloud accounts" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cloud accounts" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "クラウドアカウント" } }
-      }
-    },
     "Config password" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Config password" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "設定ファイルのパスワード" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Config password"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定ファイルのパスワード"
+          }
+        }
+      }
+    },
+    "Confirm password" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirm password"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パスワード（確認）"
+          }
+        }
       }
     },
     "Connect" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connect" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "接続" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続"
+          }
+        }
       }
     },
     "Connect a new location" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connect a new location" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "新しい場所を接続" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect a new location"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい場所を接続"
+          }
+        }
       }
     },
     "Connect to a WebDAV server." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connect to a WebDAV server." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "WebDAVサーバーに接続します。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect to a WebDAV server."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WebDAVサーバーに接続します。"
+          }
+        }
       }
     },
     "Connect to an S3-compatible bucket." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connect to an S3-compatible bucket." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "S3互換バケットに接続します。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect to an S3-compatible bucket."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S3互換バケットに接続します。"
+          }
+        }
       }
     },
     "Connect to an SFTP server." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connect to an SFTP server." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "SFTPサーバーに接続します。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect to an SFTP server."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SFTPサーバーに接続します。"
+          }
+        }
       }
     },
     "Connect to an SMB file share." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connect to an SMB file share." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "SMBファイル共有に接続します。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect to an SMB file share."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SMBファイル共有に接続します。"
+          }
+        }
       }
     },
     "Connecting..." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connecting..." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "接続中..." } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続中..."
+          }
+        }
+      }
+    },
+    "Connection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続"
+          }
+        }
       }
     },
     "Connection was canceled or could not be completed. Check your details and try again." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connection was canceled or could not be completed. Check your details and try again." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "接続がキャンセルされたか、完了できませんでした。入力内容を確認して、もう一度お試しください。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection was canceled or could not be completed. Check your details and try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続がキャンセルされたか、完了できませんでした。入力内容を確認して、もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "Connections changed before disconnecting. Nothing was disconnected. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connections changed before disconnecting. Nothing was disconnected. Try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続の解除前に接続が変更されました。接続は解除されていません。もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "Could not connect to the server." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not connect to the server."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバーに接続できませんでした。"
+          }
+        }
+      }
+    },
+    "Could not list the folders." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not list the folders."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダ一覧を取得できませんでした。"
+          }
+        }
+      }
+    },
+    "Create encrypted folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create encrypted folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化フォルダを作成"
+          }
+        }
+      }
+    },
+    "Create new" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create new"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新規作成"
+          }
+        }
+      }
+    },
+    "Create new vault" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create new vault"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいボールトを作成"
+          }
+        }
+      }
+    },
+    "Creates a new %@ vault in the chosen empty folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creates a new %@ vault in the chosen empty folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択した空のフォルダに新しい%@ボールトを作成します。"
+          }
+        }
+      }
+    },
+    "Creating..." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creating..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作成中..."
+          }
+        }
+      }
+    },
+    "Credentials" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credentials"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "認証情報"
+          }
+        }
+      }
+    },
+    "Credentials updated." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Credentials updated."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "認証情報を更新しました。"
+          }
+        }
       }
     },
     "Current cache size" : {
@@ -604,14 +1214,34 @@
     },
     "Current folder" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Current folder" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "現在のフォルダ" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のフォルダ"
+          }
+        }
       }
     },
     "Current folder: %@" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Current folder: %@" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "現在のフォルダ: %@" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current folder: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のフォルダ: %@"
+          }
+        }
       }
     },
     "Danger Zone" : {
@@ -686,6 +1316,86 @@
         }
       }
     },
+    "Details" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Details"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "詳細"
+          }
+        }
+      }
+    },
+    "Disconnect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続を解除"
+          }
+        }
+      }
+    },
+    "Disconnect %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@の接続を解除"
+          }
+        }
+      }
+    },
+    "Disconnect %@ from this device?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect %@ from this device?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスから%@の接続を解除しますか？"
+          }
+        }
+      }
+    },
+    "Disconnecting removes the connection and its saved sign-in from this device. Files on the remote storage are not deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnecting removes the connection and its saved sign-in from this device. Files on the remote storage are not deleted."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続を解除すると、この接続と保存されたサインイン情報がこのデバイスから削除されます。リモートストレージ上のファイルは削除されません。"
+          }
+        }
+      }
+    },
     "Documents" : {
       "localizations" : {
         "ja" : {
@@ -698,8 +1408,18 @@
     },
     "Done" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Done" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "完了" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完了"
+          }
+        }
       }
     },
     "Download in background" : {
@@ -708,6 +1428,27 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ダウンロードをバックグラウンド実行する"
+          }
+        }
+      }
+    },
+    "EUC-JP" : {
+      "comment" : "A button that decodes the file as EUC-JP.",
+      "isCommentAutoGenerated" : true,
+      "shouldTranslate" : false
+    },
+    "Edit %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@を編集"
           }
         }
       }
@@ -726,49 +1467,146 @@
     },
     "Encrypt filename" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Encrypt filename" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名を暗号化" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encrypt filename"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル名を暗号化"
+          }
+        }
       }
     },
     "Encrypted config file" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Encrypted config file" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "暗号化された設定ファイル" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encrypted config file"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化された設定ファイル"
+          }
+        }
       }
     },
     "Encrypted folder" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Encrypted folder" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "暗号化フォルダ" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encrypted folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化フォルダ"
+          }
+        }
       }
     },
     "Encryption format" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Encryption format" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "暗号化形式" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encryption format"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化形式"
+          }
+        }
+      }
+    },
+    "Encrypts file and folder names in the new vault." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encrypts file and folder names in the new vault."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいボールトでファイル名とフォルダ名を暗号化します。"
+          }
+        }
+      }
+    },
+    "Enter a name for this location." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a name for this location."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この場所の名前を入力してください。"
+          }
+        }
       }
     },
     "Enter the password of this folder." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Enter the password of this folder." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このフォルダのパスワードを入力してください。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the password of this folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダのパスワードを入力してください。"
+          }
+        }
       }
     },
     "Enter the password of this rclone config file." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Enter the password of this rclone config file." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この rclone 設定ファイルのパスワードを入力してください。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the password of this rclone config file."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この rclone 設定ファイルのパスワードを入力してください。"
+          }
+        }
       }
     },
-    "EUC-JP" : {
-      "comment" : "A button that decodes the file as EUC-JP.",
-      "isCommentAutoGenerated" : true,
-      "shouldTranslate" : false
-    },
-    "Enter a name for this location." : {
+    "Enter the server host." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Enter a name for this location." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この場所の名前を入力してください。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the server host."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバーのホストを入力してください。"
+          }
+        }
       }
     },
     "Extension A → Z" : {
@@ -817,44 +1655,130 @@
     },
     "Filename encoding" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Filename encoding" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名のエンコード" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filename encoding"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル名のエンコード"
+          }
+        }
       }
     },
     "Filename encrypt mode" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Filename encrypt mode" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名の暗号化モード" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filename encrypt mode"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル名の暗号化モード"
+          }
+        }
       }
     },
     "Filename encryption" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Filename encryption" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名の暗号化" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filename encryption"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル名の暗号化"
+          }
+        }
       }
     },
     "Filename options" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Filename options" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名のオプション" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filename options"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル名のオプション"
+          }
+        }
       }
     },
     "Filename suffix" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Filename suffix" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名の拡張子" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filename suffix"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル名の拡張子"
+          }
+        }
       }
     },
     "Files" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Files" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Files"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル"
+          }
+        }
       }
     },
     "Fills in the settings of a crypt remote from rclone.conf." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fills in the settings of a crypt remote from rclone.conf." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "rclone.conf の crypt リモートの設定を入力します。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fills in the settings of a crypt remote from rclone.conf."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "rclone.conf の crypt リモートの設定を入力します。"
+          }
+        }
+      }
+    },
+    "Folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダ"
+          }
+        }
       }
     },
     "Forgot password? Reset all data" : {
@@ -871,20 +1795,50 @@
     },
     "From **Browse**, tap **Add new storage** to connect a cloud account, server, or Files folder." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "From **Browse**, tap **Add new storage** to connect a cloud account, server, or Files folder." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "**ブラウズ**で**新しいストレージを追加**をタップし、クラウドアカウント、サーバー、またはファイルアプリのフォルダに接続します。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From **Browse**, tap **Add new storage** to connect a cloud account, server, or Files folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**ブラウズ**で**新しいストレージを追加**をタップし、クラウドアカウント、サーバー、またはファイルアプリのフォルダに接続します。"
+          }
+        }
       }
     },
     "Generate random password" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Generate random password" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ランダムなパスワードを生成" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate random password"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ランダムなパスワードを生成"
+          }
+        }
       }
     },
     "Generate random salt" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Generate random salt" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ランダムな salt を生成" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate random salt"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ランダムな salt を生成"
+          }
+        }
       }
     },
     "Give priority to FFmpeg player over Media player" : {
@@ -899,16 +1853,14 @@
         }
       }
     },
-    "gocryptfs.conf could not be downloaded." : {
+    "Grid (thumbnails of images)" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "gocryptfs.conf could not be downloaded." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "gocryptfs.conf をダウンロードできませんでした。" } }
-      }
-    },
-    "gocryptfs.conf is not a valid gocryptfs configuration." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "gocryptfs.conf is not a valid gocryptfs configuration." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "gocryptfs.conf は有効な gocryptfs の設定ではありません。" } }
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グリッド（画像のサムネイル）"
+          }
+        }
       }
     },
     "Grid (thumbnails of images, videos and PDFs)" : {
@@ -921,20 +1873,36 @@
         }
       }
     },
-    "Grid (thumbnails of images)" : {
+    "Help" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Help"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "グリッド（画像のサムネイル）"
+            "value" : "ヘルプ"
           }
         }
       }
     },
-    "Help" : {
+    "Hidden from Browse" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Help" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ヘルプ" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hidden from Browse"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブラウズで非表示"
+          }
+        }
       }
     },
     "Hide" : {
@@ -949,16 +1917,84 @@
         }
       }
     },
+    "Hide %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@を非表示"
+          }
+        }
+      }
+    },
+    "Hide keeps a location connected, so encrypted folders inside it keep working. Disconnect removes the location and its encrypted folders from this device without deleting remote files. Drag rows to reorder, including hidden locations. Local is always visible." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide keeps a location connected, so encrypted folders inside it keep working. Disconnect removes the location and its encrypted folders from this device without deleting remote files. Drag rows to reorder, including hidden locations. Local is always visible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非表示にしても接続は維持されるため、その中の暗号化フォルダは引き続き使えます。接続を解除すると、リモートのファイルを削除せずにこのデバイスから場所とその暗号化フォルダを削除します。行をドラッグすると非表示の場所も含めて並び替えできます。Localは常に表示されます。"
+          }
+        }
+      }
+    },
     "Hide keeps a location connected, so encrypted folders inside it keep working. Disconnect removes the location and its encrypted folders from this device without deleting remote files. Use Edit to reorder, including hidden locations. Local is always visible." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hide keeps a location connected, so encrypted folders inside it keep working. Disconnect removes the location and its encrypted folders from this device without deleting remote files. Use Edit to reorder, including hidden locations. Local is always visible." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "隠すと接続は維持され、その中の暗号化フォルダも引き続き使えます。接続を解除すると、その場所と中の暗号化フォルダがこのデバイスから削除されます。リモートのファイルは削除されません。「編集」で非表示の場所も含めて並べ替えられます。Localは常に表示されます。" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide keeps a location connected, so encrypted folders inside it keep working. Disconnect removes the location and its encrypted folders from this device without deleting remote files. Use Edit to reorder, including hidden locations. Local is always visible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隠すと接続は維持され、その中の暗号化フォルダも引き続き使えます。接続を解除すると、その場所と中の暗号化フォルダがこのデバイスから削除されます。リモートのファイルは削除されません。「編集」で非表示の場所も含めて並べ替えられます。Localは常に表示されます。"
+          }
+        }
       }
     },
     "Hide or disconnect" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hide or disconnect" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "非表示と接続解除" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide or disconnect"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非表示と接続解除"
+          }
+        }
+      }
+    },
+    "Host" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホスト"
+          }
+        }
       }
     },
     "Hour" : {
@@ -973,240 +2009,19 @@
     },
     "How to use" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "How to use" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "使い方" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How to use"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使い方"
+          }
+        }
       }
-    },
-    "In **Add location**, tap **Open encrypted folder**." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "In **Add location**, tap **Open encrypted folder**." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "**場所を追加**で**暗号化フォルダを開く**をタップします。" } }
-      }
-    },
-    "Leave empty if the remote has no password2." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Leave empty if the remote has no password2." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "リモートに password2 がない場合は空のままにしてください。" } }
-      }
-    },
-    "Load config from file" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Load config from file" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイルから設定を読み込む" } }
-      }
-    },
-    "Location name" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Location name" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "場所の名前" } }
-      }
-    },
-    "Must match how the folder was created." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Must match how the folder was created." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フォルダ作成時の設定と一致させてください。" } }
-      }
-    },
-    "Next" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Next" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "次へ" } }
-      }
-    },
-    "Open **Manage locations** to reorder or hide locations. Hidden locations stay connected, so encrypted folders inside them keep working." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open **Manage locations** to reorder or hide locations. Hidden locations stay connected, so encrypted folders inside them keep working." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "**場所を管理**で場所の並べ替えや非表示ができます。非表示にしても接続は維持されるため、その中の暗号化フォルダも引き続き使えます。" } }
-      }
-    },
-    "Open an encrypted folder" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open an encrypted folder" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "暗号化フォルダの利用" } }
-      }
-    },
-    "Open encrypted folder" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open encrypted folder" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "暗号化フォルダを開く" } }
-      }
-    },
-    "Open the encrypted folder and tap **Use this folder**." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open the encrypted folder and tap **Use this folder**." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "暗号化フォルダを開き、**このフォルダを使用**をタップします。" } }
-      }
-    },
-    "Opening..." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Opening..." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "開いています..." } }
-      }
-    },
-    "Opens an encrypted folder inside a location you already connected, or one you connect during setup." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Opens an encrypted folder inside a location you already connected, or one you connect during setup." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "接続済みの場所、または設定中に接続した場所にある暗号化フォルダを開きます。" } }
-      }
-    },
-    "Password" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Password" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "パスワード" } }
-      }
-    },
-    "Password2" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Password2" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Password2" } }
-      }
-    },
-    "Prefix for filename" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Prefix for filename" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名の接頭辞" } }
-      }
-    },
-    "Resetting a forgotten app lock clears all local app data." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Resetting a forgotten app lock clears all local app data." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "アプリのロックを忘れてリセットすると、このデバイスのアプリデータはすべて消去されます。" } }
-      }
-    },
-    "salt" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "salt" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "salt" } }
-      }
-    },
-    "Servers" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Servers" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "サーバー" } }
-      }
-    },
-    "Set an app lock in **Setting > Protect on Launch**. You can also turn on **Allow Face ID / Passcode**." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Set an app lock in **Setting > Protect on Launch**. You can also turn on **Allow Face ID / Passcode**." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "**設定 > 起動時保護**でアプリのロックを設定します。**デバイスのFace ID / パスコードで解除する**もオンにできます。" } }
-      }
-    },
-    "Show" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "表示" } }
-      }
-    },
-    "Sign in to your %@ account." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign in to your %@ account." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "%@アカウントにサインインします。" } }
-      }
-    },
-    "Step 1 of 2: Location" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Step 1 of 2: Location" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ステップ 1/2: 場所" } }
-      }
-    },
-    "Step 2 of 2: Review" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Step 2 of 2: Review" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ステップ 2/2: 確認" } }
-      }
-    },
-    "The %@ folder could not be unlocked. Check the password and options, then try again." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The %@ folder could not be unlocked. Check the password and options, then try again." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "%@ フォルダのロックを解除できませんでした。パスワードとオプションを確認して、もう一度お試しください。" } }
-      }
-    },
-    "The config file could not be decrypted. Check its password." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The config file could not be decrypted. Check its password." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "設定ファイルを復号できませんでした。パスワードを確認してください。" } }
-      }
-    },
-    "The config file could not be read." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The config file could not be read." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "設定ファイルを読み込めませんでした。" } }
-      }
-    },
-    "The config file has no crypt remote." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The config file has no crypt remote." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "設定ファイルに crypt リモートがありません。" } }
-      }
-    },
-    "The encrypted folder must be inside a connected location. Choose one above, or connect a new one." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The encrypted folder must be inside a connected location. Choose one above, or connect a new one." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "暗号化フォルダは接続済みの場所の中にある必要があります。上から選ぶか、新しい場所を接続してください。" } }
-      }
-    },
-    "The folder could not be read: %@" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The folder could not be read: %@" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "フォルダを読み込めませんでした: %@" } }
-      }
-    },
-    "The folder was not found on %@." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The folder was not found on %@." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "%@ にフォルダが見つかりませんでした。" } }
-      }
-    },
-    "This folder is not a %@ folder: its configuration file is missing. Choose the folder that contains it." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "This folder is not a %@ folder: its configuration file is missing. Choose the folder that contains it." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このフォルダは %@ フォルダではありません（設定ファイルがありません）。設定ファイルを含むフォルダを選択してください。" } }
-      }
-    },
-    "This gocryptfs folder encrypts file names. Turn on filename encryption and try again." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "This gocryptfs folder encrypts file names. Turn on filename encryption and try again." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この gocryptfs フォルダはファイル名を暗号化しています。ファイル名の暗号化をオンにして、もう一度お試しください。" } }
-      }
-    },
-    "This gocryptfs folder stores plain file names. Turn off filename encryption and try again." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "This gocryptfs folder stores plain file names. Turn off filename encryption and try again." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この gocryptfs フォルダはファイル名を暗号化していません。ファイル名の暗号化をオフにして、もう一度お試しください。" } }
-      }
-    },
-    "This location cannot open an encrypted folder." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "This location cannot open an encrypted folder." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "この場所では暗号化フォルダを開けません。" } }
-      }
-    },
-    "Try again" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Try again" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "再試行" } }
-      }
-    },
-    "Use a folder from the Files app." : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Use a folder from the Files app." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイルAppのフォルダを使用します。" } }
-      }
-    },
-    "http://rei.to/carotdav.html" : {
-      "shouldTranslate" : false
-    },
-    "https://cryptomator.org/" : {
-      "shouldTranslate" : false
-    },
-    "https://github.com/lithium0003/ccViewer" : {
-      "shouldTranslate" : false
-    },
-    "https://github.com/rfjakob/gocryptfs" : {
-      "shouldTranslate" : false
-    },
-    "https://rclone.org/" : {
-      "shouldTranslate" : false
     },
     "Image" : {
       "comment" : "A description of the subtitle conversion method when \"ARIB subtitle convert to text\" is disabled.",
@@ -1230,6 +2045,22 @@
         }
       }
     },
+    "In **Add location**, tap **Open encrypted folder**." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In **Add location**, tap **Open encrypted folder**."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**場所を追加**で**暗号化フォルダを開く**をタップします。"
+          }
+        }
+      }
+    },
     "Item list" : {
       "localizations" : {
         "ja" : {
@@ -1240,14 +2071,18 @@
         }
       }
     },
-    "limit size" : {
-      "comment" : "A label for the picker that selects the size limit of the network cache.",
-      "isCommentAutoGenerated" : true,
+    "Leave empty if the remote has no password2." : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leave empty if the remote has no password2."
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "制限サイズ"
+            "value" : "リモートに password2 がない場合は空のままにしてください。"
           }
         }
       }
@@ -1258,6 +2093,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "リスト"
+          }
+        }
+      }
+    },
+    "Load config from file" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load config from file"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルから設定を読み込む"
           }
         }
       }
@@ -1274,6 +2125,116 @@
         }
       }
     },
+    "Local can't be disconnected." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local can't be disconnected."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Localの接続は解除できません。"
+          }
+        }
+      }
+    },
+    "Local can't be renamed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local can't be renamed."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Localの名前は変更できません。"
+          }
+        }
+      }
+    },
+    "Location" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Location"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所"
+          }
+        }
+      }
+    },
+    "Location is no longer connected." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Location is no longer connected."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この場所はすでに接続されていません。"
+          }
+        }
+      }
+    },
+    "Location name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Location name"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所の名前"
+          }
+        }
+      }
+    },
+    "Location preferences could not be loaded or saved. Your last saved visibility and order have been kept. Try again when the device is unlocked." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所の設定を読み込み、または保存できませんでした。最後に保存した表示状態と順序は維持されています。デバイスのロックを解除してから再試行してください。"
+          }
+        }
+      }
+    },
+    "Locations" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所"
+          }
+        }
+      }
+    },
+    "Lock" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ロック"
+          }
+        }
+      }
+    },
     "Logout" : {
       "comment" : "A button label that logs out the user.",
       "isCommentAutoGenerated" : true,
@@ -1282,6 +2243,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ログアウト"
+          }
+        }
+      }
+    },
+    "Manage" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理"
+          }
+        }
+      }
+    },
+    "Manage %@" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@を管理"
+          }
+        }
+      }
+    },
+    "Manage locations" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所を管理"
           }
         }
       }
@@ -1306,12 +2297,34 @@
         }
       }
     },
-    "modified time" : {
+    "Mode" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mode"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "変更日時"
+            "value" : "モード"
+          }
+        }
+      }
+    },
+    "Must match how the folder was created." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Must match how the folder was created."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダ作成時の設定と一致させてください。"
           }
         }
       }
@@ -1370,16 +2383,6 @@
         }
       }
     },
-    "new name" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新しい名前"
-          }
-        }
-      }
-    },
     "New name" : {
       "comment" : "A text field for entering a new name for a storage.",
       "isCommentAutoGenerated" : true,
@@ -1392,24 +2395,44 @@
         }
       }
     },
+    "Next" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次へ"
+          }
+        }
+      }
+    },
+    "No subfolders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No subfolders"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブフォルダはありません"
+          }
+        }
+      }
+    },
     "Normalize volume" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "音量の正規化"
-          }
-        }
-      }
-    },
-    "not use" : {
-      "comment" : "Text displayed in a setting when the user has not set a network cache size.",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用しない"
           }
         }
       }
@@ -1451,12 +2474,140 @@
         }
       }
     },
+    "Open **Manage locations** to reorder or hide locations. Hidden locations stay connected, so encrypted folders inside them keep working." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open **Manage locations** to reorder or hide locations. Hidden locations stay connected, so encrypted folders inside them keep working."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**場所を管理**で場所の並べ替えや非表示ができます。非表示にしても接続は維持されるため、その中の暗号化フォルダも引き続き使えます。"
+          }
+        }
+      }
+    },
+    "Open an encrypted folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open an encrypted folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化フォルダの利用"
+          }
+        }
+      }
+    },
     "Open as raw data" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "生データとして開く"
+          }
+        }
+      }
+    },
+    "Open encrypted folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open encrypted folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化フォルダを開く"
+          }
+        }
+      }
+    },
+    "Open existing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open existing"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "既存を開く"
+          }
+        }
+      }
+    },
+    "Open the encrypted folder and tap **Use this folder**." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the encrypted folder and tap **Use this folder**."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化フォルダを開き、**このフォルダを使用**をタップします。"
+          }
+        }
+      }
+    },
+    "Opening..." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opening..."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開いています..."
+          }
+        }
+      }
+    },
+    "Opens an encrypted folder inside a location you already connected, or one you connect during setup." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens an encrypted folder inside a location you already connected, or one you connect during setup."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続済みの場所、または設定中に接続した場所にある暗号化フォルダを開きます。"
+          }
+        }
+      }
+    },
+    "Opens an existing %@ vault." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens an existing %@ vault."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "既存の%@ボールトを開きます。"
           }
         }
       }
@@ -1473,12 +2624,98 @@
         }
       }
     },
-    "password" : {
+    "Parent folder" : {
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parent folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上のフォルダ"
+          }
+        }
+      }
+    },
+    "Password" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password"
+          }
+        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "パスワード"
+          }
+        }
+      }
+    },
+    "Password (Optional)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password (Optional)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パスワード（任意）"
+          }
+        }
+      }
+    },
+    "Password2" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password2"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password2"
+          }
+        }
+      }
+    },
+    "Passwords do not match." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passwords do not match."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パスワードが一致しません。"
+          }
+        }
+      }
+    },
+    "Path:" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Path:"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パス:"
           }
         }
       }
@@ -1560,6 +2797,22 @@
         }
       }
     },
+    "Prefix for filename" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prefix for filename"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル名の接頭辞"
+          }
+        }
+      }
+    },
     "Protect on Launch" : {
       "localizations" : {
         "ja" : {
@@ -1634,6 +2887,22 @@
         }
       }
     },
+    "Resetting a forgotten app lock clears all local app data." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetting a forgotten app lock clears all local app data."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリのロックを忘れてリセットすると、このデバイスのアプリデータはすべて消去されます。"
+          }
+        }
+      }
+    },
     "Restore" : {
       "comment" : "A button label that triggers a restore action.",
       "isCommentAutoGenerated" : true,
@@ -1646,64 +2915,14 @@
         }
       }
     },
-    "Always visible" : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "常に表示" } }
-      }
-    },
-    "Backing location: %@" : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "保存先：%@" } }
-      }
-    },
-    "Browse" : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ブラウズ" } }
-      }
-    },
-    "Locations" : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "場所" } }
-      }
-    },
-    "Location preferences could not be loaded or saved. Your last saved visibility and order have been kept. Try again when the device is unlocked." : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "場所の設定を読み込み、または保存できませんでした。最後に保存した表示状態と順序は維持されています。デバイスのロックを解除してから再試行してください。" } }
-      }
-    },
-    "Lock" : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ロック" } }
-      }
-    },
-    "Manage" : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "管理" } }
-      }
-    },
-    "Manage %@" : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "%@を管理" } }
-      }
-    },
-    "Manage locations" : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "場所を管理" } }
-      }
-    },
     "Retry" : {
       "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "再試行" } }
-      }
-    },
-    "Show or hide this location in Browse." : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ブラウズでこの場所を表示または非表示にします。" } }
-      }
-    },
-    "Unable to save locations" : {
-      "localizations" : {
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "場所の設定を保存できません" } }
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再試行"
+          }
+        }
       }
     },
     "Root" : {
@@ -1725,6 +2944,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "同名アイテムがあります"
+          }
+        }
+      }
+    },
+    "Save" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存"
+          }
+        }
+      }
+    },
+    "Save name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save name"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "名前を保存"
           }
         }
       }
@@ -1785,6 +3036,22 @@
         }
       }
     },
+    "Select folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを選択"
+          }
+        }
+      }
+    },
     "Select the storage just to hide or logout." : {
       "comment" : "A message displayed in an alert when the user is selecting which storages to hide.",
       "isCommentAutoGenerated" : true,
@@ -1793,6 +3060,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このストレージを、隠すのみにするか、ログアウトして削除するかを選択"
+          }
+        }
+      }
+    },
+    "Selected" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択中"
+          }
+        }
+      }
+    },
+    "Servers" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Servers"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバー"
+          }
+        }
+      }
+    },
+    "Set an app lock in **Setting > Protect on Launch**. You can also turn on **Allow Face ID / Passcode**." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set an app lock in **Setting > Protect on Launch**. You can also turn on **Allow Face ID / Passcode**."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "**設定 > 起動時保護**でアプリのロックを設定します。**デバイスのFace ID / パスコードで解除する**もオンにできます。"
           }
         }
       }
@@ -1824,6 +3139,38 @@
         }
       }
     },
+    "Show" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "表示"
+          }
+        }
+      }
+    },
+    "Show %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@を表示"
+          }
+        }
+      }
+    },
     "Show all" : {
       "comment" : "A button label that shows all storages.",
       "isCommentAutoGenerated" : true,
@@ -1836,12 +3183,38 @@
         }
       }
     },
+    "Show or hide this location in Browse." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブラウズでこの場所を表示または非表示にします。"
+          }
+        }
+      }
+    },
     "Sign in again" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "サインインし直す"
+          }
+        }
+      }
+    },
+    "Sign in to your %@ account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to your %@ account."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@アカウントにサインインします。"
           }
         }
       }
@@ -1920,6 +3293,38 @@
         }
       }
     },
+    "Step 1 of 2: Location" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step 1 of 2: Location"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ステップ 1/2: 場所"
+          }
+        }
+      }
+    },
+    "Step 2 of 2: Review" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step 2 of 2: Review"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ステップ 2/2: 確認"
+          }
+        }
+      }
+    },
     "Stop duration" : {
       "localizations" : {
         "ja" : {
@@ -1938,6 +3343,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ストレージ"
+          }
+        }
+      }
+    },
+    "Subfolders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subfolders"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブフォルダ"
           }
         }
       }
@@ -1969,6 +3390,214 @@
       "isCommentAutoGenerated" : true,
       "shouldTranslate" : false
     },
+    "The %@ folder could not be unlocked. Check the password and options, then try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The %@ folder could not be unlocked. Check the password and options, then try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ フォルダのロックを解除できませんでした。パスワードとオプションを確認して、もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "The %@ vault could not be created. Check write permissions on the folder and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The %@ vault could not be created. Check write permissions on the folder and try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ボールトを作成できませんでした。フォルダの書き込み権限を確認してもう一度お試しください。"
+          }
+        }
+      }
+    },
+    "The config file could not be decrypted. Check its password." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The config file could not be decrypted. Check its password."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定ファイルを復号できませんでした。パスワードを確認してください。"
+          }
+        }
+      }
+    },
+    "The config file could not be read." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The config file could not be read."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定ファイルを読み込めませんでした。"
+          }
+        }
+      }
+    },
+    "The config file has no crypt remote." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The config file has no crypt remote."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定ファイルに crypt リモートがありません。"
+          }
+        }
+      }
+    },
+    "The encrypted connections %@ could not be read, so it is unknown which connections depend on this one. Nothing was disconnected. Try again when the device is unlocked." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The encrypted connections %@ could not be read, so it is unknown which connections depend on this one. Nothing was disconnected. Try again when the device is unlocked."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化された接続 %@ を読み取れなかったため、この接続に依存する接続を特定できません。接続は解除されていません。デバイスのロックを解除してから、もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "The encrypted folder must be inside a connected location. Choose one above, or connect a new one." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The encrypted folder must be inside a connected location. Choose one above, or connect a new one."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化フォルダは接続済みの場所の中にある必要があります。上から選ぶか、新しい場所を接続してください。"
+          }
+        }
+      }
+    },
+    "The folder could not be read: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder could not be read: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォルダを読み込めませんでした: %@"
+          }
+        }
+      }
+    },
+    "The folder was not found on %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder was not found on %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ にフォルダが見つかりませんでした。"
+          }
+        }
+      }
+    },
+    "The location could not be renamed. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The location could not be renamed. Try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所の名前を変更できませんでした。もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "The saved list of connections could not be updated for %@. They may appear again after the app restarts; disconnect them again then." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The saved list of connections could not be updated for %@. They may appear again after the app restarts; disconnect them again then."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ について、保存された接続の一覧を更新できませんでした。アプリの再起動後に再び表示される場合があります。その場合は、もう一度接続を解除してください。"
+          }
+        }
+      }
+    },
+    "The server refused the user or the password." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server refused the user or the password."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバーがユーザー名またはパスワードを拒否しました。"
+          }
+        }
+      }
+    },
+    "These encrypted connections are made on it and will also be disconnected:" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These encrypted connections are made on it and will also be disconnected:"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の暗号化された接続はこの接続上に作成されているため、同時に接続が解除されます："
+          }
+        }
+      }
+    },
     "This app is free; all functions are available with no purchases.\nIf you want to help the developer for improving app, you can buy these menus." : {
       "comment" : "A description of the free nature of the app, with a suggestion to purchase in-app items to support the developer.",
       "isCommentAutoGenerated" : true,
@@ -1981,6 +3610,22 @@
         }
       }
     },
+    "This app's local folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This app's local folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアプリのローカルフォルダ"
+          }
+        }
+      }
+    },
     "This application is OpenSource project." : {
       "comment" : "A description of the OpenSource nature of the application.",
       "isCommentAutoGenerated" : true,
@@ -1989,6 +3634,102 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このアプリはオープンソースです"
+          }
+        }
+      }
+    },
+    "This folder is not a %@ folder: its configuration file is missing. Choose the folder that contains it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This folder is not a %@ folder: its configuration file is missing. Choose the folder that contains it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダは %@ フォルダではありません（設定ファイルがありません）。設定ファイルを含むフォルダを選択してください。"
+          }
+        }
+      }
+    },
+    "This folder is not empty. Choose an empty folder to create a new %@ vault." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This folder is not empty. Choose an empty folder to create a new %@ vault."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダは空ではありません。新しい%@ボールトを作成するには空のフォルダを選択してください。"
+          }
+        }
+      }
+    },
+    "This gocryptfs folder encrypts file names. Turn on filename encryption and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This gocryptfs folder encrypts file names. Turn on filename encryption and try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この gocryptfs フォルダはファイル名を暗号化しています。ファイル名の暗号化をオンにして、もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "This gocryptfs folder stores plain file names. Turn off filename encryption and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This gocryptfs folder stores plain file names. Turn off filename encryption and try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この gocryptfs フォルダはファイル名を暗号化していません。ファイル名の暗号化をオフにして、もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "This location cannot create a new encrypted vault." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This location cannot create a new encrypted vault."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この場所では新しい暗号化ボールトを作成できません。"
+          }
+        }
+      }
+    },
+    "This location cannot open an encrypted folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This location cannot open an encrypted folder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この場所では暗号化フォルダを開けません。"
           }
         }
       }
@@ -2047,12 +3788,65 @@
         }
       }
     },
-    "unlock to start app" : {
+    "Try again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try again"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再試行"
+          }
+        }
+      }
+    },
+    "Type" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Type"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "種類"
+          }
+        }
+      }
+    },
+    "UTF-8" : {
+      "comment" : "A menu item to select UTF-8 as the encoding.",
+      "isCommentAutoGenerated" : true,
+      "shouldTranslate" : false
+    },
+    "Unable to disconnect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to disconnect"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続を解除できません"
+          }
+        }
+      }
+    },
+    "Unable to save locations" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "解除してアプリを起動"
+            "value" : "場所の設定を保存できません"
           }
         }
       }
@@ -2063,6 +3857,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "マークを消す"
+          }
+        }
+      }
+    },
+    "Update credentials" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update credentials"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "認証情報を更新"
+          }
+        }
+      }
+    },
+    "Update server settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update server settings"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバー設定を更新"
+          }
+        }
+      }
+    },
+    "Updated." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updated."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新しました。"
           }
         }
       }
@@ -2148,16 +3990,69 @@
         }
       }
     },
-    "Use this folder" : {
+    "Use a folder from the Files app." : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Use this folder" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このフォルダを使用" } }
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use a folder from the Files app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルAppのフォルダを使用します。"
+          }
+        }
       }
     },
-    "UTF-8" : {
-      "comment" : "A menu item to select UTF-8 as the encoding.",
-      "isCommentAutoGenerated" : true,
-      "shouldTranslate" : false
+    "Use this folder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use this folder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダを使用"
+          }
+        }
+      }
+    },
+    "User" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "User"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ユーザー"
+          }
+        }
+      }
+    },
+    "Username (Optional)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Username (Optional)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ユーザー名（任意）"
+          }
+        }
+      }
     },
     "Viewer" : {
       "comment" : "A section header that says \"Viewer\".",
@@ -2167,6 +4062,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ビュワー"
+          }
+        }
+      }
+    },
+    "Visible in Browse" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visible in Browse"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブラウズに表示"
           }
         }
       }
@@ -2181,178 +4092,129 @@
         }
       }
     },
-    "Disconnect" : {
+    "gocryptfs.conf could not be downloaded." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disconnect"
+            "value" : "gocryptfs.conf could not be downloaded."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "接続を解除"
+            "value" : "gocryptfs.conf をダウンロードできませんでした。"
           }
         }
       }
     },
-    "Disconnect %@" : {
+    "gocryptfs.conf is not a valid gocryptfs configuration." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disconnect %@"
+            "value" : "gocryptfs.conf is not a valid gocryptfs configuration."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@の接続を解除"
+            "value" : "gocryptfs.conf は有効な gocryptfs の設定ではありません。"
           }
         }
       }
     },
-    "Unable to disconnect" : {
+    "http://rei.to/carotdav.html" : {
+      "shouldTranslate" : false
+    },
+    "https://cryptomator.org/" : {
+      "shouldTranslate" : false
+    },
+    "https://github.com/lithium0003/ccViewer" : {
+      "shouldTranslate" : false
+    },
+    "https://github.com/rfjakob/gocryptfs" : {
+      "shouldTranslate" : false
+    },
+    "https://rclone.org/" : {
+      "shouldTranslate" : false
+    },
+    "limit size" : {
+      "comment" : "A label for the picker that selects the size limit of the network cache.",
+      "isCommentAutoGenerated" : true,
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unable to disconnect"
-          }
-        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "接続を解除できません"
+            "value" : "制限サイズ"
           }
         }
       }
     },
-    "Disconnect %@ from this device?" : {
+    "modified time" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disconnect %@ from this device?"
-          }
-        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このデバイスから%@の接続を解除しますか？"
+            "value" : "変更日時"
           }
         }
       }
     },
-    "These encrypted connections are made on it and will also be disconnected:" : {
+    "new name" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "These encrypted connections are made on it and will also be disconnected:"
-          }
-        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "次の暗号化された接続はこの接続上に作成されているため、同時に接続が解除されます："
+            "value" : "新しい名前"
           }
         }
       }
     },
-    "Disconnecting removes the connection and its saved sign-in from this device. Files on the remote storage are not deleted." : {
+    "not use" : {
+      "comment" : "Text displayed in a setting when the user has not set a network cache size.",
+      "isCommentAutoGenerated" : true,
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disconnecting removes the connection and its saved sign-in from this device. Files on the remote storage are not deleted."
-          }
-        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "接続を解除すると、この接続と保存されたサインイン情報がこのデバイスから削除されます。リモートストレージ上のファイルは削除されません。"
+            "value" : "使用しない"
           }
         }
       }
     },
-    "Local can't be disconnected." : {
+    "password" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Local can't be disconnected."
-          }
-        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Localの接続は解除できません。"
+            "value" : "パスワード"
           }
         }
       }
     },
-    "%@ is no longer connected." : {
+    "salt" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ is no longer connected."
+            "value" : "salt"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@はすでに接続されていません。"
+            "value" : "salt"
           }
         }
       }
     },
-    "The encrypted connections %@ could not be read, so it is unknown which connections depend on this one. Nothing was disconnected. Try again when the device is unlocked." : {
+    "unlock to start app" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The encrypted connections %@ could not be read, so it is unknown which connections depend on this one. Nothing was disconnected. Try again when the device is unlocked."
-          }
-        },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "暗号化された接続 %@ を読み取れなかったため、この接続に依存する接続を特定できません。接続は解除されていません。デバイスのロックを解除してから、もう一度お試しください。"
-          }
-        }
-      }
-    },
-    "Connections changed before disconnecting. Nothing was disconnected. Try again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connections changed before disconnecting. Nothing was disconnected. Try again."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "接続の解除前に接続が変更されました。接続は解除されていません。もう一度お試しください。"
-          }
-        }
-      }
-    },
-    "The saved list of connections could not be updated for %@. They may appear again after the app restarts; disconnect them again then." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The saved list of connections could not be updated for %@. They may appear again after the app restarts; disconnect them again then."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ について、保存された接続の一覧を更新できませんでした。アプリの再起動後に再び表示される場合があります。その場合は、もう一度接続を解除してください。"
+            "value" : "解除してアプリを起動"
           }
         }
       }

@@ -249,7 +249,11 @@ struct LocationRowLabel: View {
             if let backing = location.backing {
                 detailLine(label: "Path:", value: formattedBackingPath(backing))
             }
-            if useTableColumns,
+            if location.provider == .Local {
+                Text("This app's local folder")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else if useTableColumns,
                location.connection.account == nil,
                location.connection.host == nil,
                location.connection.user == nil,

@@ -63,7 +63,7 @@ struct ManageLocationsUIView: View {
                 Button {
                     editingLocation = location
                 } label: {
-                    Image(systemName: "pencil")
+                    Image(systemName: "square.and.pencil")
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel(Text("Edit \(name)"))
@@ -116,6 +116,15 @@ struct EditLocationSheet: View {
     @State private var credentialsSaved = false
     @State private var updatingCredentials = false
 
+    @State private var smbHost = ""
+    @State private var smbUser = ""
+    @State private var smbPass = ""
+    @State private var smbShowPass = false
+    @State private var smbRootPath = ""
+    @State private var smbOriginal: (host: String, user: String, pass: String, rootPath: String)?
+    @State private var smbError: String?
+    @State private var savingSMB = false
+
     init(location: LocationDetails, locations: LocationListModel, signInAgain: @escaping (String) -> Void) {
         self.location = location
         self.locations = locations
@@ -137,11 +146,18 @@ struct EditLocationSheet: View {
         EncryptedFolderFormat.allCases.first { $0.cloudStorage == location.provider }
     }
 
+    private var smbChanged: Bool {
+        guard location.provider == .Samba, let orig = smbOriginal else { return false }
+        return smbHost != orig.host || smbUser != orig.user || smbPass != orig.pass || smbRootPath != orig.rootPath
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 nameSection
-                if let format = encryptedFormat {
+                if location.provider == .Samba {
+                    smbSections
+                } else if let format = encryptedFormat {
                     credentialsSections(format)
                 } else if let title = connectionActionTitle {
                     Section("Connection") {
@@ -157,14 +173,117 @@ struct EditLocationSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
+                    Button(location.provider == .Samba ? "Save" : "Done") {
                         Task {
-                            if await saveName() { dismiss() }
+                            if await saveAll() { dismiss() }
                         }
                     }
-                    .disabled(renaming || (nameChanged && (try? nameValidation.get()) == nil))
+                    .disabled(renaming || savingSMB || (nameChanged && (try? nameValidation.get()) == nil) || (location.provider == .Samba && smbHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 }
             }
+            .task {
+                guard smbOriginal == nil else { return }
+                if location.provider == .Samba, let smb = await CloudFactory.shared.storageList.get(currentName) as? SambaStorage {
+                    let s = await smb.currentSettings()
+                    smbHost = s.host
+                    smbUser = s.user
+                    smbPass = s.pass
+                    smbRootPath = s.rootPath
+                    smbOriginal = s
+                }
+            }
+        }
+    }
+
+    private func saveAll() async -> Bool {
+        if location.provider == .Samba, smbChanged {
+            guard await saveSMB() else { return false }
+        }
+        return await saveName()
+    }
+
+    private func saveSMB() async -> Bool {
+        guard !savingSMB else { return false }
+        savingSMB = true
+        smbError = nil
+        defer { savingSMB = false }
+        guard let smb = await CloudFactory.shared.storageList.get(currentName) as? SambaStorage else {
+            smbError = "Location is no longer connected."
+            return false
+        }
+        if let err = await smb.updateSettings(host: smbHost, user: smbUser, pass: smbPass, rootPath: smbRootPath) {
+            smbError = err
+            return false
+        }
+        smbOriginal = (smbHost, smbUser, smbPass, smbRootPath)
+        await locations.refresh()
+        return true
+    }
+
+    @ViewBuilder
+    private var smbSections: some View {
+        Section("Authentication") {
+            TextField("Host", text: $smbHost)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onChange(of: smbHost) { smbError = nil }
+                .frame(minHeight: 44)
+            TextField("Username (Optional)", text: $smbUser)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onChange(of: smbUser) { smbError = nil }
+                .frame(minHeight: 44)
+            HStack {
+                if smbShowPass {
+                    TextField("Password (Optional)", text: $smbPass)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } else {
+                    SecureField("Password (Optional)", text: $smbPass)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                Button {
+                    smbShowPass.toggle()
+                } label: {
+                    Image(systemName: smbShowPass ? "eye.slash" : "eye")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+            }
+            .onChange(of: smbPass) { smbError = nil }
+            .frame(minHeight: 44)
+        }
+        if let smbError {
+            Section {
+                Text(verbatim: smbError)
+                    .foregroundStyle(.red)
+            }
+        }
+        Section("Folder") {
+            HStack {
+                Text("Selected")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(verbatim: smbRootPath.isEmpty ? "/" : "/\(smbRootPath)")
+                    .font(.body.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(minHeight: 44)
+            NavigationLink("Select folder") {
+                SambaFolderBrowserView(
+                    host: smbHost,
+                    user: smbUser,
+                    pass: smbPass,
+                    initialPath: smbRootPath
+                ) { chosen in
+                    smbRootPath = chosen
+                    smbError = nil
+                }
+            }
+            .disabled(smbHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || savingSMB)
+            .frame(minHeight: 44)
         }
     }
 
@@ -187,12 +306,18 @@ struct EditLocationSheet: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.done)
-                .onSubmit { Task { await saveName() } }
+                .onSubmit {
+                    if location.provider != .Samba {
+                        Task { await saveName() }
+                    }
+                }
                 .onChange(of: newName) { nameError = nil }
                 .frame(minHeight: 44)
-            Button("Save name") { Task { await saveName() } }
-                .frame(minHeight: 44)
-                .disabled(renaming || !nameChanged || (try? nameValidation.get()) == nil)
+            if location.provider != .Samba {
+                Button("Save name") { Task { await saveName() } }
+                    .frame(minHeight: 44)
+                    .disabled(renaming || !nameChanged || (try? nameValidation.get()) == nil)
+            }
         } header: {
             Text("Name")
         } footer: {

@@ -282,6 +282,149 @@ struct SambaLoginView: View {
     }
 }
 
+public struct SambaFolderBrowserView: View {
+    @Environment(\.dismiss) private var dismiss
+    let host: String
+    let user: String
+    let pass: String
+    let initialPath: String
+    let onSelect: (String) -> Void
+
+    @State private var session: SambaStorage.SessionManager?
+    @State private var path: [String] = []
+    @State private var folders: [String] = []
+    @State private var loading = true
+    @State private var error: String?
+
+    public init(host: String, user: String, pass: String, initialPath: String, onSelect: @escaping (String) -> Void) {
+        self.host = host
+        self.user = user
+        self.pass = pass
+        self.initialPath = initialPath
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
+        Form {
+            Section("Current folder") {
+                Text(verbatim: path.isEmpty ? "/" : "/\(path.joined(separator: "/"))")
+                    .font(.body.monospaced())
+            }
+            if let error {
+                Section {
+                    Text(verbatim: error)
+                        .foregroundStyle(.red)
+                }
+            }
+            Section {
+                if loading {
+                    ProgressView()
+                }
+                if !path.isEmpty {
+                    Button {
+                        open(Array(path.dropLast()))
+                    } label: {
+                        Label("Parent folder", systemImage: "arrow.up")
+                    }
+                    .disabled(loading)
+                }
+                ForEach(folders, id: \.self) { name in
+                    Button {
+                        open(path + [name])
+                    } label: {
+                        Label {
+                            Text(verbatim: name)
+                                .foregroundStyle(Color.primary)
+                        } icon: {
+                            Image(systemName: "folder.fill")
+                                .foregroundStyle(.blue)
+                        }
+                    }
+                    .disabled(loading)
+                }
+                if folders.isEmpty && !loading && error == nil {
+                    Text("No subfolders")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                Button("Use this folder") {
+                    onSelect(path.joined(separator: "/"))
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity)
+                .disabled(loading || session == nil)
+            }
+        }
+        .navigationTitle("Select folder")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Use this folder") {
+                    onSelect(path.joined(separator: "/"))
+                    dismiss()
+                }
+                .disabled(loading || session == nil)
+            }
+        }
+        .task {
+            await connectAndLoad()
+        }
+        .onDisappear {
+            if let active = session {
+                session = nil
+                Task { await active.disconnect() }
+            }
+        }
+    }
+
+    private func connectAndLoad() async {
+        loading = true
+        error = nil
+        let trial = SambaStorage.SessionManager(host: host, username: user, password: pass)
+        do {
+            try await trial.connect()
+        } catch {
+            await trial.disconnect()
+            self.error = SambaStorage.connectError(error)
+            loading = false
+            return
+        }
+        session = trial
+        var initial = initialPath.components(separatedBy: "/").filter { !$0.isEmpty }
+        do {
+            folders = try await SambaLoginView.listFolders(session: trial, path: initial)
+            path = initial
+        } catch {
+            initial = []
+            do {
+                folders = try await SambaLoginView.listFolders(session: trial, path: [])
+                path = []
+            } catch {
+                self.error = "Could not list the folders."
+            }
+        }
+        loading = false
+    }
+
+    private func open(_ newPath: [String]) {
+        guard let session, !loading else { return }
+        loading = true
+        error = nil
+        Task {
+            do {
+                let list = try await SambaLoginView.listFolders(session: session, path: newPath)
+                path = newPath
+                folders = list
+            } catch {
+                self.error = "Could not list the folders."
+            }
+            loading = false
+        }
+    }
+}
+
 extension Data {
     init<T>(from value: T) {
         var value = value
@@ -817,6 +960,56 @@ public class SambaStorage: NetworkStorage {
 
     static func connectError(_ error: Error) -> String {
         SambaStorage.isLogonError(error) ? "The server refused the user or the password." : "Could not connect to the server."
+    }
+
+    public func currentSettings() async -> (host: String, user: String, pass: String, rootPath: String) {
+        await (accessHost(), accessUsername(), accessPassword(), accessRootPath())
+    }
+
+    /// Validates credentials on a fresh session and saves host, username, password, and rootPath. Returns nil on success or an error message.
+    public func updateSettings(host: String, user: String, pass: String, rootPath: String) async -> String? {
+        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedHost.isEmpty else { return "Enter the server host." }
+        if !user.isEmpty {
+            let probe = Session(host: trimmedHost)
+            defer { probe.disconnect() }
+            do {
+                try await probe.connect()
+                try await probe.negotiate()
+                let answer = try await probe.sessionSetup(username: user, password: pass)
+                if answer.sessionFlags.contains(.guest) || answer.sessionFlags.contains(.nullSession) {
+                    return "The server refused the user or the password."
+                }
+            } catch {
+                return SambaStorage.connectError(error)
+            }
+        }
+        let trial = SessionManager(host: trimmedHost, username: user, password: pass)
+        do {
+            try await trial.connect()
+        } catch {
+            await trial.disconnect()
+            return SambaStorage.connectError(error)
+        }
+        let previousHost = await accessHost()
+        let previousRoot = await accessRootPath()
+        let name = storageName ?? ""
+        let _ = await setKeyChain(key: "\(name)_accessHost", value: trimmedHost)
+        let _ = await setKeyChain(key: "\(name)_accessUsername", value: user)
+        let _ = await setKeyChain(key: "\(name)_accessPassword", value: pass)
+        cache_aaccessHost = trimmedHost
+        cache_accessUsername = user
+        cache_accessPassword = pass
+        await saveRootPath(rootPath)
+        if previousHost != trimmedHost || previousRoot != rootPath {
+            await deleteItems(name: name)
+        }
+        let old = sessionManager
+        sessionManager = trial
+        await old?.disconnect()
+        reauthRefused = false
+        CloudFactory.shared.subject.send(0)
+        return nil
     }
 
     public convenience init(name: String) {
