@@ -94,13 +94,6 @@ struct EditItemsUIView: View {
         f.dateFormat = formatString + " HH:mm:ss"
         return f
     }
-    var formatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
-        formatter.groupingSize = 3
-        return formatter
-    }
     var formatter2: ByteCountFormatter {
         let formatter2 = ByteCountFormatter()
         formatter2.allowedUnits = [.useAll]
@@ -773,18 +766,7 @@ struct EditItemsUIView: View {
                                 else {
                                     Image(systemName: "square")
                                 }
-                                VStack(alignment: .leading) {
-                                    Text(verbatim: item.name ?? "")
-                                        .font(.headline)
-                                    if let mdate = item.mdate {
-                                        Text(verbatim: "\(f.string(from: mdate))\tfolder")
-                                            .font(.footnote)
-                                    }
-                                    else {
-                                        Text(verbatim: "\tfolder")
-                                            .font(.footnote)
-                                    }
-                                }
+                                ItemRowView(item: item, dateFormatter: f, byteFormatter: formatter2)
                             }
                             .onTapGesture {
                                 if selection.contains(item.id ?? "") {
@@ -804,18 +786,7 @@ struct EditItemsUIView: View {
                                 else {
                                     Image(systemName: "square")
                                 }
-                                VStack(alignment: .leading) {
-                                    Text(verbatim: item.name ?? "")
-                                        .font(.headline)
-                                    if let mdate = item.mdate {
-                                        Text(verbatim: "\(f.string(from: mdate))\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                            .font(.footnote)
-                                    }
-                                    else {
-                                        Text(verbatim: "\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                            .font(.footnote)
-                                    }
-                                }
+                                ItemRowView(item: item, dateFormatter: f, byteFormatter: formatter2)
                             }
                             .onTapGesture {
                                 if selection.contains(item.id ?? "") {

@@ -34,13 +34,6 @@ struct SelectItemsUIView: View {
         f.dateFormat = formatString + " HH:mm:ss"
         return f
     }
-    var formatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
-        formatter.groupingSize = 3
-        return formatter
-    }
     var formatter2: ByteCountFormatter {
         let formatter2 = ByteCountFormatter()
         formatter2.allowedUnits = [.useAll]
@@ -156,34 +149,12 @@ struct SelectItemsUIView: View {
                     ForEach(searchedItems, id: \.self) { item in
                         if item.folder {
                             NavigationLink(value: HomePath.select(storage: storage, fileid: item.id ?? "")) {
-                                VStack(alignment: .leading) {
-                                    Text(verbatim: item.name ?? "")
-                                        .font(.headline)
-                                    if let mdate = item.mdate {
-                                        Text(verbatim: "\(f.string(from: mdate))\tfolder")
-                                            .font(.footnote)
-                                    }
-                                    else {
-                                        Text(verbatim: "\tfolder")
-                                            .font(.footnote)
-                                    }
-                                }
+                                ItemRowView(item: item, dateFormatter: f, byteFormatter: formatter2)
                             }
                             .listRowBackground(Color("FolderColor"))
                         }
                         else {
-                            VStack(alignment: .leading) {
-                                Text(verbatim: item.name ?? "")
-                                    .font(.headline)
-                                if let mdate = item.mdate {
-                                    Text(verbatim: "\(f.string(from: mdate))\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                        .font(.footnote)
-                                }
-                                else {
-                                    Text(verbatim: "\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                        .font(.footnote)
-                                }
-                            }
+                            ItemRowView(item: item, dateFormatter: f, byteFormatter: formatter2)
                         }
                     }
                 }
