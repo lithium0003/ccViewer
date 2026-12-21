@@ -27,6 +27,123 @@ struct CastButton: UIViewRepresentable {
     }
 }
 
+struct StorageTitleView: View {
+    let storage: String
+    @State private var icon: UIImage?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let icon {
+                Image(uiImage: icon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 22, height: 22)
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: storage)
+                .font(.headline)
+                .lineLimit(1)
+        }
+        .task(id: storage) {
+            let service = await CloudFactory.shared.storageList.get(storage)?.getStorageType()
+                ?? (storage == "Local" ? .Local : nil)
+            icon = service.flatMap { CloudFactory.shared.getIcon(service: $0) }
+        }
+    }
+}
+
+struct PathBreadcrumbHeader: View {
+    struct Segment: Identifiable, Equatable {
+        let pathIndex: Int
+        let label: String
+        var id: Int { pathIndex }
+    }
+
+    let storage: String
+    let fileid: String
+    @Binding var env: UserEnvObject
+    @State private var segments: [Segment] = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(segments.enumerated()), id: \.element.id) { offset, segment in
+                            if offset > 0 {
+                                Text("/")
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            let text = offset == 0
+                                ? (segments.count == 1 ? "\(segment.label):/" : "\(segment.label):")
+                                : segment.label
+                            if segment.pathIndex < env.path.count - 1 {
+                                Button {
+                                    if segment.pathIndex + 1 < env.path.count {
+                                        env.path.removeLast(env.path.count - (segment.pathIndex + 1))
+                                    }
+                                } label: {
+                                    Text(verbatim: text)
+                                        .foregroundStyle(.tint)
+                                        .padding(.vertical, 4)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .id(segment.id)
+                            } else {
+                                Text(verbatim: text)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.vertical, 4)
+                                    .id(segment.id)
+                            }
+                        }
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .onChange(of: segments) {
+                    if let last = segments.last {
+                        proxy.scrollTo(last.id, anchor: .trailing)
+                    }
+                }
+            }
+            Divider()
+        }
+        .background(.bar)
+        .task(id: fileid) {
+            segments = await loadSegments()
+        }
+    }
+
+    private func loadSegments() async -> [Segment] {
+        var result: [Segment] = []
+        for (idx, entry) in env.path.enumerated() {
+            guard case let .items(s, fid) = entry, s == storage else { continue }
+            let label: String
+            if fid.isEmpty {
+                label = storage
+            } else if fid.contains("\t") {
+                label = fid.components(separatedBy: "\t").last ?? fid
+            } else if let item = await CloudFactory.shared.data.getData(storage: storage, fileId: fid) {
+                label = (item.name?.isEmpty == false ? item.name : nil)
+                    ?? item.path?.split(separator: "/").last.map(String.init)
+                    ?? fid
+            } else {
+                label = fid
+            }
+            result.append(Segment(pathIndex: idx, label: label))
+            if fid == fileid {
+                break
+            }
+        }
+        return result.isEmpty ? [Segment(pathIndex: 0, label: storage)] : result
+    }
+}
+
 struct ItemsUIView: View {
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
@@ -37,7 +154,6 @@ struct ItemsUIView: View {
     let storage: String
     let fileid: String
     @Binding var env: UserEnvObject
-    @State private var title = ""
     @State private var items: [RemoteDataDTO] = []
     private var searchedItems: [RemoteDataDTO] {
         searchText.isEmpty ? items : items.filter { $0.name?.localizedStandardContains(searchText) ?? false }
@@ -111,15 +227,6 @@ struct ItemsUIView: View {
         needsReauth = await CloudFactory.shared.storageList.get(storage)?.needsReauth() ?? false
         doSort()
         await getMarks()
-        if fileid.contains("\t") {
-            title = fileid.components(separatedBy: "\t").last ?? ""
-        }
-        else if let item = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid) {
-            title = item.path ?? ""
-        }
-        if title.isEmpty {
-            title = storage
-        }
     }
     
     func sortButton(key: LocalizedStringKey, idx: Int) -> some View {
@@ -149,7 +256,9 @@ struct ItemsUIView: View {
     
     var body: some View {
         ZStack {
-            List {
+            VStack(spacing: 0) {
+                PathBreadcrumbHeader(storage: storage, fileid: fileid, env: $env)
+                List {
                 if needsReauth {
                     Section {
                         Label("Sign-in is required. The saved sign-in is no longer valid.", systemImage: "exclamationmark.triangle.fill")
@@ -258,8 +367,6 @@ struct ItemsUIView: View {
                             }
                         }
                     }
-                } header: {
-                    Text(title)
                 }
             }
             .searchable(text: $searchText)
@@ -269,6 +376,7 @@ struct ItemsUIView: View {
                 isLoading = false
             }
             .reauthAlert($reauthResult)
+            }
 
             VStack {
                 Spacer()
@@ -517,8 +625,11 @@ struct ItemsUIView: View {
             try? await Task.sleep(for: .milliseconds(300))
             await reload()
         }
-        .navigationTitle(title)
+        .navigationTitle(storage)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                StorageTitleView(storage: storage)
+            }
             ToolbarItem() {
                 NavigationLink(value: HomePath.edit(storage: storage, fileid: fileid)) {
                     Image(systemName: "square.and.pencil")

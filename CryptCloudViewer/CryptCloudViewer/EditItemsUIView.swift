@@ -54,7 +54,6 @@ struct EditItemsUIView: View {
     let storage: String
     let fileid: String
     @Binding var env: UserEnvObject
-    @State var title = ""
     @State var items: [RemoteDataDTO] = []
     private var searchedItems: [RemoteDataDTO] {
         searchText.isEmpty ? items : items.filter { $0.name?.localizedStandardContains(searchText) ?? false }
@@ -132,10 +131,8 @@ struct EditItemsUIView: View {
         doSort()
         if fileid.contains("\t") {
             editable = false
-            title = fileid.components(separatedBy: "\t").last ?? ""
         }
         else if let item = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid) {
-            title = item.path ?? ""
             editable = item.folder
         }
     }
@@ -260,7 +257,9 @@ struct EditItemsUIView: View {
     
     var body: some View {
         ZStack {
-            List {
+            VStack(spacing: 0) {
+                PathBreadcrumbHeader(storage: storage, fileid: fileid, env: $env)
+                List {
                 Section {
                     HStack {
                         Text("All: \(items.count)  Display: \(searchedItems.count) Selected: \(selection.count)")
@@ -753,8 +752,6 @@ struct EditItemsUIView: View {
                         .disabled(selection.isEmpty)
                     }
                     .listRowBackground(Color("NavigationEditColor"))
-                } header: {
-                    Text(title)
                 }
                 ForEach(searchedItems, id: \.self) { item in
                     if item.id != nil {
@@ -806,6 +803,7 @@ struct EditItemsUIView: View {
             .refreshable {
                 await reload(true)
             }
+            }
 
             if isLoading {
                 VStack {
@@ -850,8 +848,11 @@ struct EditItemsUIView: View {
 
             await reload()
         }
-        .navigationTitle(title)
+        .navigationTitle(storage)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                StorageTitleView(storage: storage)
+            }
             ToolbarItem() {
                 Menu {
                     sortButton(key: "Name A → Z", idx: 0)
