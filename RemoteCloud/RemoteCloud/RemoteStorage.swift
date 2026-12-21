@@ -58,6 +58,20 @@ public protocol RemoteStorage {
     func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult
     /// Why the last sign-in failed, to show the user. nil when unknown or the user closed it.
     func lastAuthErrorMessage() async -> String?
+    /// Non-secret connection details (account for cloud providers, host/user for servers) for display in the locations list.
+    func connectionSummary() async -> LocationConnectionSummary
+}
+
+public struct LocationConnectionSummary: Equatable, Sendable {
+    public let account: String?
+    public let host: String?
+    public let user: String?
+
+    public init(account: String? = nil, host: String? = nil, user: String? = nil) {
+        self.account = account?.isEmpty == true ? nil : account
+        self.host = host?.isEmpty == true ? nil : host
+        self.user = user?.isEmpty == true ? nil : user
+    }
 }
 
 public enum ReauthResult: Sendable {
@@ -883,6 +897,10 @@ public class RemoteStorageBase: NSObject, RemoteStorage {
 
     public func lastAuthErrorMessage() async -> String? {
         nil
+    }
+
+    public func connectionSummary() async -> LocationConnectionSummary {
+        LocationConnectionSummary()
     }
     
     @discardableResult

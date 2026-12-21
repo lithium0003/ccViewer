@@ -25,6 +25,13 @@ public enum EncryptedFolderFormat: String, CaseIterable, Identifiable, Equatable
         case .gocryptfs: "gocryptfs"
         }
     }
+
+    public var supportsVaultCreation: Bool {
+        switch self {
+        case .cryptomator, .gocryptfs: true
+        case .carotDAV, .rclone: false
+        }
+    }
 }
 
 public enum EncryptedFolderConfig: Equatable, Sendable {
@@ -47,6 +54,8 @@ public enum EncryptedFolderValidationError: Error, Equatable, Sendable, Localize
     case missingBackingLocation
     case unreadableFolder(String)
     case missingVaultConfig(format: String)
+    case nonEmptyFolder(format: String)
+    case vaultCreationFailed(format: String)
     case invalidCredentials(format: String)
     case incompatibleOptions(String)
 
@@ -58,6 +67,10 @@ public enum EncryptedFolderValidationError: Error, Equatable, Sendable, Localize
             String(localized: "The folder could not be read: \(detail)")
         case let .missingVaultConfig(format):
             String(localized: "This folder is not a \(format) folder: its configuration file is missing. Choose the folder that contains it.")
+        case let .nonEmptyFolder(format):
+            String(localized: "This folder is not empty. Choose an empty folder to create a new \(format) vault.")
+        case let .vaultCreationFailed(format):
+            String(localized: "The \(format) vault could not be created. Check write permissions on the folder and try again.")
         case let .invalidCredentials(format):
             String(localized: "The \(format) folder could not be unlocked. Check the password and options, then try again.")
         case let .incompatibleOptions(detail):
@@ -89,6 +102,12 @@ public func missingVaultConfigError(format: EncryptedFolderFormat, entryNames: [
     }
     guard !required.isEmpty, required.isDisjoint(with: entryNames) else { return nil }
     return .missingVaultConfig(format: format.displayName)
+}
+
+/// Creating a vault requires an empty folder so it never overwrites an existing vault or mixes with existing files.
+public func nonEmptyVaultFolderError(format: EncryptedFolderFormat, entryNames: [String]) -> EncryptedFolderValidationError? {
+    guard !entryNames.isEmpty else { return nil }
+    return .nonEmptyFolder(format: format.displayName)
 }
 
 /// An empty folder is fine; a folder of names none of which decrypt means wrong credentials or options.

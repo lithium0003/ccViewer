@@ -497,6 +497,8 @@ public class CryptGocryptfs: ChildStorage {
                     "LongNames",
                     "Raw64"
                 ])
+            } else {
+                featureFlags.append("PlaintextNames")
             }
 
             let confDict: [String: Any] = [
@@ -703,6 +705,48 @@ public class CryptGocryptfs: ChildStorage {
         let _ = await setKeyChain(key: "\(storageName ?? "")_namecrypt", value: filenameEncryption ? "on" : "off")
         name_encryption = filenameEncryption
         _ = await useKeys(keys)
+    }
+
+    public override func createNew(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        guard case let .gocryptfs(pass, filenameEncryption) = config else {
+            return try await super.createNew(backingStorage: backingStorage, backingFileId: backingFileId, config: config)
+        }
+        let items = try await readBackingFolder(storage: backingStorage, fileId: backingFileId)
+        if let error = nonEmptyVaultFolderError(format: .gocryptfs, entryNames: items.compactMap(\.name)) {
+            throw error
+        }
+        guard let bs = await CloudFactory.shared.storageList.get(backingStorage) as? RemoteStorageBase else {
+            throw EncryptedFolderValidationError.missingBackingLocation
+        }
+        name_encryption = filenameEncryption
+        guard let confData = await createGocryptfsConf(password: pass) else {
+            throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.gocryptfs.displayName)
+        }
+        let conftarget = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        let ivtarget = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: conftarget)
+            try? FileManager.default.removeItem(at: ivtarget)
+        }
+        do {
+            try confData.write(to: conftarget)
+            guard try await bs.upload(parentId: backingFileId, uploadname: "gocryptfs.conf", target: conftarget) != nil else {
+                throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.gocryptfs.displayName)
+            }
+            if filenameEncryption {
+                try generateDirIV().write(to: ivtarget)
+                guard try await bs.upload(parentId: backingFileId, uploadname: "gocryptfs.diriv", target: ivtarget) != nil else {
+                    throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.gocryptfs.displayName)
+                }
+            }
+        } catch let error as EncryptedFolderValidationError {
+            throw error
+        } catch {
+            throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.gocryptfs.displayName)
+        }
+        await saveBacking(storage: backingStorage, fileId: backingFileId)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_password", value: pass)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_namecrypt", value: filenameEncryption ? "on" : "off")
     }
     
     override func listChildren(fileId: String, path: String) async {

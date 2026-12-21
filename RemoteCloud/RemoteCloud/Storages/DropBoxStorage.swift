@@ -116,7 +116,14 @@ public class DropBoxStorage: NetworkStorage, URLSessionDataDelegate {
               let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
             return nil
         }
-        return json["account_id"] as? String
+        let accountId = json["account_id"] as? String
+        if let accountId, let email = json["email"] as? String {
+            let existing = await savedAccountId()
+            if existing == "" || existing == accountId {
+                await saveAccountEmail(email)
+            }
+        }
+        return accountId
     }
     
     // MARK: - sign in again

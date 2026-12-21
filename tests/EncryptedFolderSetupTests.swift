@@ -30,6 +30,11 @@ private func check(_ condition: Bool, _ message: String = "", line: Int = #line)
             check(format.displayName == expected[format]?.1, "\(format) name")
         }
 
+        check(EncryptedFolderFormat.cryptomator.supportsVaultCreation)
+        check(EncryptedFolderFormat.gocryptfs.supportsVaultCreation)
+        check(!EncryptedFolderFormat.carotDAV.supportsVaultCreation)
+        check(!EncryptedFolderFormat.rclone.supportsVaultCreation)
+
         let rclone = EncryptedFolderConfig.rclone(password: "p", salt: "s", filenameEncryption: "standard", suffix: ".bin", filenameEncoding: "base32")
         check(rclone == .rclone(password: "p", salt: "s", filenameEncryption: "standard", suffix: ".bin", filenameEncoding: "base32"))
         check(rclone != .rclone(password: "p", salt: "s", filenameEncryption: "off", suffix: ".bin", filenameEncoding: "base32"))
@@ -42,6 +47,8 @@ private func check(_ condition: Bool, _ message: String = "", line: Int = #line)
         check(EncryptedFolderValidationError.missingVaultConfig(format: "Cryptomator") == .missingVaultConfig(format: "Cryptomator"))
         check(EncryptedFolderValidationError.missingVaultConfig(format: "Cryptomator") != .invalidCredentials(format: "Cryptomator"))
         check(EncryptedFolderValidationError.missingVaultConfig(format: "Cryptomator").message.contains("not a Cryptomator folder"))
+        check(EncryptedFolderValidationError.nonEmptyFolder(format: "Cryptomator").message.contains("not empty"))
+        check(EncryptedFolderValidationError.vaultCreationFailed(format: "gocryptfs").message.contains("gocryptfs vault could not be created"))
         check(EncryptedFolderValidationError.invalidCredentials(format: "gocryptfs").message.contains("gocryptfs folder could not be unlocked"))
         check(EncryptedFolderValidationError.unreadableFolder("offline").message.contains("offline"))
         check(EncryptedFolderValidationError.incompatibleOptions("detail").message == "detail")
@@ -56,6 +63,11 @@ private func check(_ condition: Bool, _ message: String = "", line: Int = #line)
         check(missingVaultConfigError(format: .gocryptfs, entryNames: ["gocryptfs.conf"]) == nil)
         check(missingVaultConfigError(format: .carotDAV, entryNames: []) == nil, "CarotDAV has no config file")
         check(missingVaultConfigError(format: .rclone, entryNames: ["x"]) == nil, "rclone has no config file")
+
+        check(nonEmptyVaultFolderError(format: .cryptomator, entryNames: []) == nil, "empty folder allows vault creation")
+        check(nonEmptyVaultFolderError(format: .cryptomator, entryNames: ["existing.txt"]) == .nonEmptyFolder(format: "Cryptomator"))
+        check(nonEmptyVaultFolderError(format: .gocryptfs, entryNames: []) == nil)
+        check(nonEmptyVaultFolderError(format: .gocryptfs, entryNames: ["gocryptfs.conf"]) == .nonEmptyFolder(format: "gocryptfs"))
 
         let decodesPrefixed = { (name: String) in name.hasPrefix("^_") }
         check(undecodableNamesError(format: .carotDAV, entryNames: [], decodes: decodesPrefixed) == nil, "empty folder allowed")

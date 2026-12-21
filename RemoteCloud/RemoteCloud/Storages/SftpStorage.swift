@@ -1093,6 +1093,13 @@ public class SftpStorage: NetworkStorage {
     public override func getStorageType() -> CloudStorages {
         return .sftp
     }
+
+    public override func connectionSummary() async -> LocationConnectionSummary {
+        let hostname = await getHostname()
+        let port = await getPort()
+        let host: String? = hostname.isEmpty ? nil : (port.isEmpty || port == "22" ? hostname : "\(hostname):\(port)")
+        return LocationConnectionSummary(host: host, user: await getUsername())
+    }
     
     var cache_hostname = ""
     var cache_port = ""

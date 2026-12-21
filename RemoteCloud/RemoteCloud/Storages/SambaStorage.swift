@@ -533,6 +533,10 @@ public class SambaStorage: NetworkStorage {
         return .Samba
     }
 
+    public override func connectionSummary() async -> LocationConnectionSummary {
+        LocationConnectionSummary(host: await accessHost(), user: await accessUsername())
+    }
+
     var cache_accessUsername = ""
     func accessUsername() async -> String {
         if !cache_accessUsername.isEmpty {

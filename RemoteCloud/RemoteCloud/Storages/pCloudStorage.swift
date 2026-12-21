@@ -116,6 +116,9 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 cache_hostname = newHostname
                 _ = await setKeyChain(key: "\(storageName!)_hostname", value: newHostname)
             }
+            if let email = json["email"] as? String {
+                await saveAccountEmail(email)
+            }
             await saveToken(accessToken: accessToken, accountId: String(userId))
             return true
         }

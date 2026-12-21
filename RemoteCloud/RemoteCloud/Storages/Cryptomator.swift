@@ -185,6 +185,31 @@ public class Cryptomator: ChildStorage {
         let _ = await setKeyChain(key: "\(storageName ?? "")_password", value: pass)
     }
 
+    public override func createNew(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        guard case let .cryptomator(pass) = config else {
+            return try await super.createNew(backingStorage: backingStorage, backingFileId: backingFileId, config: config)
+        }
+        let items = try await readBackingFolder(storage: backingStorage, fileId: backingFileId)
+        if let error = nonEmptyVaultFolderError(format: .cryptomator, entryNames: items.compactMap(\.name)) {
+            throw error
+        }
+        guard let (json, jwt) = generateMasterKey(password: pass) else {
+            throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.cryptomator.displayName)
+        }
+        baseRootStorage = backingStorage
+        baseRootFileId = backingFileId
+        let wroteMasterKey = await writeMasterKeyFile(json: json)
+        let wroteVault = wroteMasterKey ? await writeVaultCryptomatorFile(jwt: jwt) : false
+        let madeRoot = wroteVault ? await makeRootFolder() : false
+        guard wroteMasterKey && wroteVault && madeRoot else {
+            baseRootStorage = ""
+            baseRootFileId = ""
+            throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.cryptomator.displayName)
+        }
+        await saveBacking(storage: backingStorage, fileId: backingFileId)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_password", value: pass)
+    }
+
     override public func logout() async {
         if let name = storageName {
             let _ = await delKeyChain(key: "\(name)_password")

@@ -56,7 +56,14 @@ public class DrimeStorage: NetworkStorage, URLSessionDataDelegate {
               let user = json["user"] as? [String: Any] else {
             return nil
         }
-        return DrimeStorage.idString(user["id"])
+        let accountId = DrimeStorage.idString(user["id"])
+        if let accountId, let email = user["email"] as? String {
+            let existing = await savedAccountId()
+            if existing == "" || existing == accountId {
+                await saveAccountEmail(email)
+            }
+        }
+        return accountId
     }
 
     /// files below this size are sent in one request, larger ones in parts straight to the object storage

@@ -183,24 +183,13 @@ struct MainUIView: View {
     var body: some View {
         NavigationStack(path: $env.path) {
             List {
-                Section {
-                    NavigationLink(value: HomePath.storage) {
-                        Label("Add new storage", systemImage: "plus")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    NavigationLink(value: HomePath.manageLocations) {
-                        Label("Manage locations", systemImage: "slider.horizontal.3")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                }
                 Section("Locations") {
+                    LocationTableHeader()
                     ForEach(locations.preferences.visible, id: \.self) { name in
                         if let location = locations.details[name] {
                             NavigationLink(value: HomePath.items(storage: name, fileid: "")) {
                                 HStack {
-                                    LocationRowLabel(location: location)
+                                    LocationRowLabel(location: location, tableStyle: true)
                                     if needsReauth.contains(name) {
                                         Image(systemName: "exclamationmark.triangle.fill")
                                             .foregroundStyle(.orange)
@@ -274,7 +263,17 @@ struct MainUIView: View {
                     }
                     .accessibilityLabel(Text("Help"))
                 }
-                ToolbarItem {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink(value: HomePath.storage) {
+                        Image(systemName: "plus")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(Text("Add new storage"))
+                    NavigationLink(value: HomePath.manageLocations) {
+                        Image(systemName: "slider.horizontal.3")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(Text("Manage locations"))
                     NavigationLink(value: HomePath.setting) {
                         Image(systemName: "gear")
                             .frame(minWidth: 44, minHeight: 44)

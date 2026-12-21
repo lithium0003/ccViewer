@@ -177,6 +177,11 @@ public class ChildStorage: RemoteStorageBase {
     public func configureExisting(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
         throw EncryptedFolderValidationError.incompatibleOptions(String(localized: "This location cannot open an encrypted folder."))
     }
+
+    /// Creates a new encrypted vault in an empty backing folder, then saves its backing and credentials.
+    public func createNew(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        throw EncryptedFolderValidationError.incompatibleOptions(String(localized: "This location cannot create a new encrypted vault."))
+    }
     
     override public func logout() async {
         if let name = storageName {

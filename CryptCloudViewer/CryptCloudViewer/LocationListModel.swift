@@ -6,6 +6,7 @@ struct LocationDetails: Identifiable {
     let name: String
     let provider: CloudStorages
     let backing: BackingLocation?
+    let connection: LocationConnectionSummary
     var id: String { name }
 }
 
@@ -43,7 +44,8 @@ struct LocationDetails: Identifiable {
             for name in saved.order {
                 guard let service = storages[name] else { continue }
                 let backing = await (service as? ChildStorage)?.backingLocation()
-                rows[name] = LocationDetails(name: name, provider: service.getStorageType(), backing: backing)
+                let connection = await service.connectionSummary()
+                rows[name] = LocationDetails(name: name, provider: service.getStorageType(), backing: backing, connection: connection)
             }
             guard version == refreshVersion else { return }
             preferences = saved
@@ -142,39 +144,131 @@ struct LocationDetails: Identifiable {
     }
 }
 
-struct LocationRowLabel: View {
-    let location: LocationDetails
+struct LocationTableHeader: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            if let image = CloudFactory.shared.getIcon(service: location.provider) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 32, height: 32)
-                    .accessibilityHidden(true)
+        if horizontalSizeClass != .compact {
+            HStack(spacing: 12) {
+                Text("Location")
+                    .frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
+                Text("Type")
+                    .frame(width: 110, alignment: .leading)
+                Text("Details")
+                    .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: location.name)
-                    .font(.headline)
-                Text(verbatim: CloudFactory.getServiceDisplayName(service: location.provider))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                if let backing = location.backing {
-                    Text("Backing location: \(backing.storage)")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(.uppercase)
+            .padding(.trailing, 20)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+struct LocationRowLabel: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    let location: LocationDetails
+    var tableStyle = false
+
+    private var useTableColumns: Bool {
+        tableStyle && horizontalSizeClass != .compact
+    }
+
+    var body: some View {
+        Group {
+            if useTableColumns {
+                HStack(alignment: .center, spacing: 12) {
+                    HStack(spacing: 10) {
+                        providerIcon(size: 28)
+                        Text(verbatim: location.name)
+                            .font(.headline)
+                            .lineLimit(2)
+                    }
+                    .frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
+
+                    Text(verbatim: CloudFactory.getServiceDisplayName(service: location.provider))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    if let path = backing.path, !path.isEmpty {
-                        Text(verbatim: path)
-                            .font(.caption)
+                        .frame(width: 110, alignment: .leading)
+
+                    detailsColumn
+                        .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    providerIcon(size: 32)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: location.name)
+                            .font(.headline)
+                        Text(verbatim: CloudFactory.getServiceDisplayName(service: location.provider))
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
+                        detailsColumn
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func providerIcon(size: CGFloat) -> some View {
+        if let image = CloudFactory.shared.getIcon(service: location.provider) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var detailsColumn: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let account = location.connection.account {
+                detailLine(label: "Account", value: account)
+            }
+            if let host = location.connection.host {
+                detailLine(label: "Host", value: host)
+            }
+            if let user = location.connection.user {
+                detailLine(label: "User", value: user)
+            }
+            if let backing = location.backing {
+                detailLine(label: "Backing", value: backing.storage)
+                if let path = backing.path, !path.isEmpty {
+                    Text(verbatim: path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            if useTableColumns,
+               location.connection.account == nil,
+               location.connection.host == nil,
+               location.connection.user == nil,
+               location.backing == nil {
+                Text(verbatim: "—")
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private func detailLine(label: LocalizedStringKey, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(verbatim: value)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
     }
 }
 

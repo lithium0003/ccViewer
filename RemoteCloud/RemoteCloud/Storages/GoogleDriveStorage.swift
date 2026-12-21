@@ -51,6 +51,11 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
         return .GoogleDrive
     }
 
+    public override func connectionSummary() async -> LocationConnectionSummary {
+        let email = await loadUser(migrate: false)?.profile?.email
+        return LocationConnectionSummary(account: email)
+    }
+
     let uploadSemaphore = Semaphore(value: 5)
     let scope = [
         "https://www.googleapis.com/auth/drive",

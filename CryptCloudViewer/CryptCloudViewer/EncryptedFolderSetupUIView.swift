@@ -34,13 +34,15 @@ struct EncryptedFolderSetupUIView: View {
 
     @State private var step = EncryptedFolderStep.configure
     @State private var locations: [String] = []
-    @State private var locationIcons: [String: UIImage] = [:]
     @State private var selectedStorage: String?
     @State private var backing: BackingFolder?
 
     @State private var format: EncryptedFolderFormat?
+    @State private var createVault = false
     @State private var pass = ""
     @State private var showPass = false
+    @State private var confirmPass = ""
+    @State private var showConfirmPass = false
     @State private var salt = ""
     @State private var showSalt = false
     @State private var carotFilenameEncryption = false
@@ -63,8 +65,13 @@ struct EncryptedFolderSetupUIView: View {
     @State private var existingNames: [String] = []
     @State private var phase = OpenPhase.idle
 
+    private var isCreatingVault: Bool {
+        createVault && (format?.supportsVaultCreation == true)
+    }
+
     private var config: EncryptedFolderConfig? {
         guard let format, !pass.isEmpty else { return nil }
+        if isCreatingVault, pass != confirmPass { return nil }
         return switch format {
         case .carotDAV:
             .carotDAV(password: pass, filenameEncryption: carotFilenameEncryption, header: carotHeader)
@@ -90,7 +97,7 @@ struct EncryptedFolderSetupUIView: View {
                 reviewStep
             }
         }
-        .navigationTitle("Open encrypted folder")
+        .navigationTitle(isCreatingVault ? "Create encrypted folder" : "Open encrypted folder")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel", role: .cancel) {
@@ -156,13 +163,11 @@ struct EncryptedFolderSetupUIView: View {
                     chooseFolder(on: location)
                 } label: {
                     HStack(spacing: 12) {
-                        if let image = locationIcons[location] {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: iconSize, height: iconSize)
-                                .accessibilityHidden(true)
-                        }
+                        Image(systemName: ItemKind.folder.symbolName)
+                            .font(.title3)
+                            .foregroundStyle(ItemKind.folder.tintColor)
+                            .frame(width: iconSize, height: iconSize)
+                            .accessibilityHidden(true)
                         Text(verbatim: location)
                         Spacer(minLength: 0)
                         if selectedStorage == location {
@@ -231,6 +236,21 @@ struct EncryptedFolderSetupUIView: View {
             Text("Encryption format")
         }
         if let format {
+            if format.supportsVaultCreation {
+                Section {
+                    Picker("Mode", selection: $createVault) {
+                        Text("Open existing").tag(false)
+                        Text("Create new").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                } footer: {
+                    if isCreatingVault {
+                        Text("Creates a new \(format.displayName) vault in the chosen empty folder.")
+                    } else {
+                        Text("Opens an existing \(format.displayName) vault.")
+                    }
+                }
+            }
             if format == .rclone {
                 Section {
                     Button("Load config from file") {
@@ -248,9 +268,17 @@ struct EncryptedFolderSetupUIView: View {
             }
             Section {
                 secretField("password", text: $pass, shown: $showPass)
-                if format == .rclone {
+                if isCreatingVault {
+                    secretField("Confirm password", text: $confirmPass, shown: $showConfirmPass)
+                }
+                if format == .rclone || isCreatingVault {
                     Button("Generate random password") {
-                        pass = randomSecret() ?? pass
+                        if let secret = randomSecret() {
+                            pass = secret
+                            if isCreatingVault {
+                                confirmPass = secret
+                            }
+                        }
                     }
                     .frame(minHeight: 44)
                 }
@@ -259,6 +287,9 @@ struct EncryptedFolderSetupUIView: View {
             } footer: {
                 if pass.isEmpty {
                     Label("Enter the password of this folder.", systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
+                } else if isCreatingVault, pass != confirmPass {
+                    Label("Passwords do not match.", systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
                 }
             }
@@ -342,7 +373,11 @@ struct EncryptedFolderSetupUIView: View {
             } header: {
                 Text("Filename options")
             } footer: {
-                Text("Must match how the folder was created.")
+                if isCreatingVault {
+                    Text("Encrypts file and folder names in the new vault.")
+                } else {
+                    Text("Must match how the folder was created.")
+                }
             }
         }
     }
@@ -358,6 +393,9 @@ struct EncryptedFolderSetupUIView: View {
             }
             if let format {
                 pathRow(title: "Encryption format", value: format.displayName)
+            }
+            if isCreatingVault {
+                pathRow(title: "Action", value: String(localized: "Create new vault"))
             }
         } header: {
             Text("Step 2 of 2: Review")
@@ -386,7 +424,7 @@ struct EncryptedFolderSetupUIView: View {
             if opening {
                 HStack(spacing: 12) {
                     ProgressView()
-                    Text("Opening...")
+                    Text(isCreatingVault ? "Creating..." : "Opening...")
                 }
                 .frame(minHeight: 44)
                 .accessibilityElement(children: .combine)
@@ -395,7 +433,7 @@ struct EncryptedFolderSetupUIView: View {
                     Button {
                         open()
                     } label: {
-                        Text("Open encrypted folder")
+                        Text(isCreatingVault ? "Create encrypted folder" : "Open encrypted folder")
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -458,9 +496,8 @@ struct EncryptedFolderSetupUIView: View {
     // MARK: - Actions
 
     private func loadLocations() async {
-        let storages = await CloudFactory.shared.selectableStorages()
+        let storages = await CloudFactory.shared.selectableStorages().filter { !($0.value is ChildStorage) }
         locations = storages.keys.sorted()
-        locationIcons = storages.compactMapValues { CloudFactory.shared.getIcon(service: $0.getStorageType()) }
         existingNames = await CloudFactory.shared.storages()
     }
 
@@ -540,6 +577,7 @@ struct EncryptedFolderSetupUIView: View {
     private func open() {
         if opening { return }
         guard case let .success(tagname) = validateLocationName(name, existingNames: existingNames), let backing, let config else { return }
+        let creating = isCreatingVault
         let current = UUID()
         phase = .opening(current)
         Task {
@@ -558,7 +596,11 @@ struct EncryptedFolderSetupUIView: View {
                 guard phase == .opening(current), let child = storage as? ChildStorage else {
                     throw CancellationError()
                 }
-                try await child.configureExisting(backingStorage: backing.storage, backingFileId: backing.fileId, config: config)
+                if creating {
+                    try await child.createNew(backingStorage: backing.storage, backingFileId: backing.fileId, config: config)
+                } else {
+                    try await child.configureExisting(backingStorage: backing.storage, backingFileId: backing.fileId, config: config)
+                }
                 guard phase == .opening(current) else {
                     throw CancellationError()
                 }
