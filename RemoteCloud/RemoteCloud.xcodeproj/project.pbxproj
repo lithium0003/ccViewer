@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A10100000000000000000001 /* LocationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10100000000000000000002 /* LocationPreferences.swift */; };
+		A10100000000000000000003 /* DisconnectPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10100000000000000000004 /* DisconnectPlan.swift */; };
+		A10100000000000000000005 /* LocationNameValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10100000000000000000006 /* LocationNameValidation.swift */; };
+		A10100000000000000000007 /* EncryptedFolderConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10100000000000000000008 /* EncryptedFolderConfig.swift */; };
 		3C0654A122384BED003BD932 /* CryptCarotDAV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0654A022384BED003BD932 /* CryptCarotDAV.swift */; };
 		3C0654A322384CD0003BD932 /* ChildStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0654A222384CD0003BD932 /* ChildStorage.swift */; };
 		3C0654A52238D66D003BD932 /* NetworkStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0654A42238D66D003BD932 /* NetworkStorage.swift */; };
@@ -51,6 +55,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A10100000000000000000002 /* LocationPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationPreferences.swift; sourceTree = "<group>"; };
+		A10100000000000000000004 /* DisconnectPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisconnectPlan.swift; sourceTree = "<group>"; };
+		A10100000000000000000006 /* LocationNameValidation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationNameValidation.swift; sourceTree = "<group>"; };
+		A10100000000000000000008 /* EncryptedFolderConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EncryptedFolderConfig.swift; sourceTree = "<group>"; };
 		3C0654A022384BED003BD932 /* CryptCarotDAV.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CryptCarotDAV.swift; sourceTree = "<group>"; };
 		3C0654A222384CD0003BD932 /* ChildStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChildStorage.swift; sourceTree = "<group>"; };
 		3C0654A42238D66D003BD932 /* NetworkStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkStorage.swift; sourceTree = "<group>"; };
@@ -152,6 +160,10 @@
 				3CA2C95F22355A0300481DB5 /* RemoteItem.swift */,
 				BEEF7C002ECA7544000F6F3E /* PlayMark.swift */,
 				3CA2C94F223495E600481DB5 /* RemoteStorage.swift */,
+				A10100000000000000000002 /* LocationPreferences.swift */,
+				A10100000000000000000004 /* DisconnectPlan.swift */,
+				A10100000000000000000006 /* LocationNameValidation.swift */,
+				A10100000000000000000008 /* EncryptedFolderConfig.swift */,
 				3CF14612223B28F50025081A /* Storages */,
 				3C14C450225CE17C0044E4A7 /* SubItem */,
 				3F3ABABA2272C707002A8D16 /* Secret.swift */,
@@ -292,6 +304,10 @@
 				BEEE31342EDB5A1F00760308 /* FilenStorage.swift in Sources */,
 				BEEF7BFC2ECA735C000F6F3E /* cache.xcdatamodeld in Sources */,
 				3CA2C951223495E700481DB5 /* RemoteStorage.swift in Sources */,
+				A10100000000000000000001 /* LocationPreferences.swift in Sources */,
+				A10100000000000000000003 /* DisconnectPlan.swift in Sources */,
+				A10100000000000000000005 /* LocationNameValidation.swift in Sources */,
+				A10100000000000000000007 /* EncryptedFolderConfig.swift in Sources */,
 				3C14C452225CE19E0044E4A7 /* CueSheet.swift in Sources */,
 				BEEF7C012ECA7544000F6F3E /* PlayMark.swift in Sources */,
 				3FE215882394F39300CD2A19 /* FilesStorage.swift in Sources */,

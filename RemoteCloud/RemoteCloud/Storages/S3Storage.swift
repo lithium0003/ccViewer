@@ -202,6 +202,26 @@ public class S3Storage: NetworkStorage, URLSessionDataDelegate {
         if let name = storageName, let val = await getKeyChain(key: "\(name)_bucket") { cache_bucket = val }
         return cache_bucket
     }
+
+    public override func connectionSummary() async -> LocationConnectionSummary {
+        let endpoint = await getEndpoint()
+        let region = await getRegion()
+        let bucket = await getBucket()
+        let rawHost: String
+        if let url = URL(string: endpoint), let urlHost = url.host, !urlHost.isEmpty {
+            rawHost = url.port.map { "\(urlHost):\($0)" } ?? urlHost
+        } else if !endpoint.isEmpty {
+            rawHost = endpoint
+        } else if !region.isEmpty {
+            rawHost = "s3.\(region).amazonaws.com"
+        } else {
+            rawHost = ""
+        }
+        return LocationConnectionSummary(
+            host: rawHost.isEmpty ? nil : rawHost,
+            path: bucket.isEmpty ? nil : "/\(bucket)"
+        )
+    }
     
     func getPathStyle() async -> Bool {
         if let cache = cache_pathStyle { return cache }

@@ -8,110 +8,44 @@
 import SwiftUI
 
 struct TutorialUIView: View {
-    @Binding var tutorial: Bool
-    
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
-        TabView {
-            VStack {
-                Text("Welcome to CryptCloudViewer!")
-                    .font(.largeTitle)
-                    .padding()
-                Button {
-                    tutorial = true
-                    UserDefaults.standard.set(true, forKey: "tutorial")
-                } label: {
-                    Text("Skip tutorial")
+        NavigationStack {
+            List {
+                Section("Add a location") {
+                    Label("From **Browse**, tap **+** in the top-right toolbar to connect a cloud account, server, or Files folder.", systemImage: "plus.circle")
+                    Label("For **Files** and **SMB**, you can browse into subfolders and tap **Use this folder** to choose the starting folder.", systemImage: "folder")
                 }
-                .padding()
-                Spacer()
-                Text("First, add your cloud strage.")
-                    .padding()
-                Image("tutorial1")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 300, maxHeight: 300)
-                Spacer()
+                Section("Encrypted folders") {
+                    Label("In **Add location**, tap **Open encrypted folder**.", systemImage: "lock.rectangle.stack")
+                    Label("Choose a connected location, or connect a new one, then pick the folder and tap **Use this folder**.", systemImage: "externaldrive")
+                    Label("Choose the encryption format and enter its credentials. For **Cryptomator** and **gocryptfs**, switch to **Create new** on an empty folder to create a new vault.", systemImage: "key")
+                }
+                Section("Manage locations") {
+                    Label("Tap the sliders button in the **Browse** toolbar to open **Manage locations**, and drag rows directly to reorder.", systemImage: "slider.horizontal.3")
+                    Label("Tap **Edit** on a location to rename it or update its folder, server settings, sign-in, or encryption credentials.", systemImage: "square.and.pencil")
+                    Label("Tap the eye button to hide or show a location in **Browse**. Hidden locations stay connected, so encrypted folders inside them keep working.", systemImage: "eye.slash")
+                    Label("**Disconnect** removes a location and its encrypted folders from this device. Remote files are not deleted.", systemImage: "xmark.circle")
+                    Label("**Local** (this app's local folder) is always visible.", systemImage: "iphone")
+                }
+                Section("Protect on Launch") {
+                    Label("Set an app lock in **Setting > Protect on Launch**. You can also turn on **Allow Face ID / Passcode**.", systemImage: "lock")
+                    Label("Resetting a forgotten app lock clears all local app data.", systemImage: "exclamationmark.triangle")
+                }
             }
-            .padding()
-            
-            VStack {
-                Button {
-                    tutorial = true
-                    UserDefaults.standard.set(true, forKey: "tutorial")
-                } label: {
-                    Text("Skip tutorial")
+            .navigationTitle("Help")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
                 }
-                .padding()
-                Spacer()
-                Text("If you keep this app to be secure, set password.")
-                    .padding()
-                HStack {
-                    Image("tutorial2")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: 300, maxHeight: 300)
-                    Image("tutorial3")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: 300, maxHeight: 300)
-                }
-                Text("If set any password, protection is ON. Turn off if enter empty password.")
-                    .padding()
-                Spacer()
             }
-            .padding()
-            
-            VStack {
-                Button {
-                    tutorial = true
-                    UserDefaults.standard.set(true, forKey: "tutorial")
-                } label: {
-                    Text("End tutorial")
-                }
-                .padding()
-                Spacer()
-                Group {
-                    Text("If you plan to add encrypted folder, register base storage before add the crypto storage.")
-                    Text("(Filen.io has cryption storage its own, so just add it.)")
-                }
-                HStack {
-                    Image("tutorial4")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: 300, maxHeight: 300)
-                    Image("tutorial5")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: 300, maxHeight: 300)
-                }
-                VStack(alignment: .leading) {
-                    Text("(1) Set the local name")
-                    Text("(2) Select the cryption method")
-                    Text("(3) Enter the password and options")
-                    Text("(4) Select the folder as root,")
-                    Text("(5) Tap 'Done'.")
-                }
-                .padding()
-                Spacer()
-            }
-            .padding()
-        }
-        .tabViewStyle(.page)
-        .background {
-            Color("TutorialBackgroundColor")
-                .ignoresSafeArea()
         }
     }
 }
 
 #Preview {
-    struct PreviewWrapper: View {
-        @State private var tutorial = false
-        
-        var body: some View {
-            TutorialUIView(tutorial: $tutorial)
-        }
-    }
-    
-    return PreviewWrapper()
+    TutorialUIView()
 }

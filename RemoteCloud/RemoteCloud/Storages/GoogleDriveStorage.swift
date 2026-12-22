@@ -22,12 +22,16 @@ struct GoogleLoginView: View {
     var onError: ((Error) -> Void)? = nil
 
     var body: some View {
-        Color.clear
+        ProgressView("Connecting...")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task {
                 try? await Task.sleep(for: .seconds(1))
                 Task { @MainActor in
                     do {
-                        guard let rootViewController = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.rootViewController else { return }
+                        guard let rootViewController = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.rootViewController else {
+                            authContinuation.resume(returning: false)
+                            return
+                        }
                         try await GIDSignIn.sharedInstance.signIn(withPresenting: rootViewController, hint: hint, additionalScopes: scopes)
                         authContinuation.resume(returning: true)
                     } catch {
@@ -45,6 +49,11 @@ public class GoogleDriveStorage: NetworkStorage, URLSessionDataDelegate {
 
     public override func getStorageType() -> CloudStorages {
         return .GoogleDrive
+    }
+
+    public override func connectionSummary() async -> LocationConnectionSummary {
+        let email = await loadUser(migrate: false)?.profile?.email
+        return LocationConnectionSummary(account: email)
     }
 
     let uploadSemaphore = Semaphore(value: 5)

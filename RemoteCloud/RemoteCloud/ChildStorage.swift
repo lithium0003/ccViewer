@@ -12,15 +12,43 @@ import os.log
 import SwiftUI
 import AuthenticationServices
 
+public struct BackingLocation: Equatable, Sendable {
+    public let storage: String
+    public let fileId: String
+    public let path: String?
+}
+
 public class ChildStorage: RemoteStorageBase {
     var baseRootStorage: String = ""
     var baseRootFileId: String = ""
     var baseRootFileChain: String = ""
+    /// The keychain held a base that could not be read: the base is unknown, not missing.
+    var baseRootUnreadable = false
+
+    func disconnectBackingState() -> DisconnectBackingState {
+        if !baseRootStorage.isEmpty { return .registered(parent: baseRootStorage) }
+        return baseRootUnreadable ? .unreadableMetadata : .unfinishedSetup
+    }
+
+    public func backingLocation() async -> BackingLocation? {
+        guard !baseRootStorage.isEmpty else { return nil }
+        if baseRootFileId.isEmpty { return BackingLocation(storage: baseRootStorage, fileId: "", path: "/") }
+        let item = await CloudFactory.shared.data.getData(storage: baseRootStorage, fileId: baseRootFileId)
+        return BackingLocation(storage: baseRootStorage, fileId: baseRootFileId, path: item?.path)
+    }
     
     public init(name: String) async {
         super.init()
         storageName = name
-        baseRootStorage = await getKeyChain(key: "\(name)_rootStorage") ?? ""
+        do {
+            if let data = try await CloudFactory.shared.readKeyChain(key: "\(name)_rootStorage") {
+                let saved = String(data: data, encoding: .utf8)
+                baseRootStorage = saved ?? ""
+                baseRootUnreadable = saved == nil
+            }
+        } catch {
+            baseRootUnreadable = true
+        }
         baseRootFileId = await getKeyChain(key: "\(name)_rootFileId") ?? ""
         baseRootFileChain = await getKeyChain(key: "\(name)_rootFileChain") ?? ""
     }
@@ -107,7 +135,8 @@ public class ChildStorage: RemoteStorageBase {
     }
 
     public override func auth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void,  webAuthenticationSession: WebAuthenticationSession, selectItem: @escaping () async -> (String, String)?) async -> Bool {
-        if baseRootFileId != "" && baseRootFileId != "" {
+        // the root folder of a storage has the id ""
+        if baseRootStorage != "" {
             return true
         }
         guard let (rootstrage, rootid) = await selectItem() else {
@@ -117,18 +146,42 @@ public class ChildStorage: RemoteStorageBase {
             return false
         }
         await s.list(fileId: rootid)
+        await saveBacking(storage: rootstrage, fileId: rootid)
+        return true
+    }
 
-        baseRootStorage = rootstrage
-        baseRootFileId = rootid
+    func saveBacking(storage: String, fileId: String) async {
+        baseRootStorage = storage
+        baseRootFileId = fileId
         baseRootFileChain = await traceRoot()
-        
+
         os_log("%{public}@", log: self.log, type: .info, "saveInfo")
         let _ = await setKeyChain(key: "\(storageName!)_rootStorage", value: baseRootStorage)
         let _ = await setKeyChain(key: "\(storageName!)_rootFileId", value: baseRootFileId)
         let _ = await setKeyChain(key: "\(baseRootStorage)_depended_\(storageName!)", value: storageName!)
         let _ = await setKeyChain(key: "\(storageName!)_rootFileChain", value: baseRootFileChain)
+    }
 
-        return true
+    /// Lists the chosen backing folder, changing nothing in it.
+    func readBackingFolder(storage: String, fileId: String) async throws -> [RemoteDataDTO] {
+        guard !storage.isEmpty, storage != storageName, let s = await CloudFactory.shared.storageList.get(storage) as? RemoteStorageBase else {
+            throw EncryptedFolderValidationError.missingBackingLocation
+        }
+        await s.list(fileId: fileId)
+        if fileId != "", await CloudFactory.shared.data.getData(storage: storage, fileId: fileId) == nil {
+            throw EncryptedFolderValidationError.unreadableFolder(String(localized: "The folder was not found on \(storage)."))
+        }
+        return await CloudFactory.shared.data.listData(storage: storage, parentID: fileId)
+    }
+
+    /// Opens an existing encrypted folder: checks folder and credentials first, then saves them. Never creates or changes a vault.
+    public func configureExisting(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        throw EncryptedFolderValidationError.incompatibleOptions(String(localized: "This location cannot open an encrypted folder."))
+    }
+
+    /// Creates a new encrypted vault in an empty backing folder, then saves its backing and credentials.
+    public func createNew(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        throw EncryptedFolderValidationError.incompatibleOptions(String(localized: "This location cannot create a new encrypted vault."))
     }
     
     override public func logout() async {

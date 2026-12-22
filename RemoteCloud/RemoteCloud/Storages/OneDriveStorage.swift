@@ -103,7 +103,14 @@ public class OneDriveStorage: NetworkStorage, URLSessionDataDelegate {
               let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
             return nil
         }
-        return json["id"] as? String
+        let accountId = json["id"] as? String
+        if let accountId, let email = (json["userPrincipalName"] as? String) ?? (json["mail"] as? String) {
+            let existing = await savedAccountId()
+            if existing == "" || existing == accountId {
+                await saveAccountEmail(email)
+            }
+        }
+        return accountId
     }
     
     // MARK: - sign in again

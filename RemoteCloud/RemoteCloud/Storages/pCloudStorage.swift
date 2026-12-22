@@ -116,6 +116,9 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
                 cache_hostname = newHostname
                 _ = await setKeyChain(key: "\(storageName!)_hostname", value: newHostname)
             }
+            if let email = json["email"] as? String {
+                await saveAccountEmail(email)
+            }
             await saveToken(accessToken: accessToken, accountId: String(userId))
             return true
         }
@@ -204,6 +207,7 @@ public class pCloudStorage: NetworkStorage, URLSessionDataDelegate {
     
     override func revokeToken(token: String) async -> Bool {
         os_log("%{public}@", log: log, type: .debug, "revokeToken(pCloud:\(storageName ?? ""))")
+        guard await mayRevokeRemoteToken() else { return true }
         
         var request: URLRequest = URLRequest(url: URL(string: "https://\(await hostname())/logout")!)
         request.httpMethod = "POST"

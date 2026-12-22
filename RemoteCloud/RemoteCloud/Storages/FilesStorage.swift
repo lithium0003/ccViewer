@@ -15,58 +15,156 @@ internal import UniformTypeIdentifiers
 import SwiftUI
 import AuthenticationServices
 
+private enum FilePickerPhase {
+    case pickingRoot
+    case browsing(rootURL: URL, subpath: [String], subfolders: [String])
+    case finished
+}
+
 struct FileStorageSelectUIView: View {
+    let authContinuation: CheckedContinuation<Bool, Never>
+    /// bookmark of the picked root and the chosen subfolder path below it ("" for the root itself)
+    let save: (Data, String) async -> Void
+    @State private var phase = FilePickerPhase.pickingRoot
     @State private var showFileImporter = false
 
-    let authContinuation: CheckedContinuation<Bool, Never>
-    let save: (Data) async -> Void
-    @State private var opened = false
-    
     var body: some View {
-        Color.clear
-            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.folder]) { result in
-                opened = true
-                switch result {
-                case .success(let url):
-                    print(url)
-                    Task {
-                        do {
-                            // Start accessing a security-scoped resource.
-                            guard url.startAccessingSecurityScopedResource() else {
-                                // Handle the failure here.
-                                authContinuation.resume(returning: false)
-                                return
-                            }
-                            
-                            // Make sure you release the security-scoped resource when you are done.
-                            defer { url.stopAccessingSecurityScopedResource() }
-                            
-                            let bookmarkData = try url.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
-                            
-                            await save(bookmarkData)
-                            
-                            authContinuation.resume(returning: true)
-                        }
-                        catch let error {
-                            // Handle the error here.
-                            print(error)
-                            authContinuation.resume(returning: false)
-                        }
+        content
+            .navigationTitle("Choose Folder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { finish(false) }
+                }
+                if case let .browsing(rootURL, subpath, _) = phase {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Use this folder") { useFolder(rootURL: rootURL, subpath: subpath) }
                     }
-                case .failure(let error):
-                    print(error)
-                    authContinuation.resume(returning: false)
                 }
             }
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [.folder],
+                allowsMultipleSelection: false,
+                onCompletion: { result in
+                    guard case .pickingRoot = phase else { return }
+                    switch result {
+                    case .success(let urls):
+                        guard let url = urls.first, url.startAccessingSecurityScopedResource() else {
+                            finish(false)
+                            return
+                        }
+                        phase = .browsing(rootURL: url, subpath: [], subfolders: Self.subfolders(of: url))
+                    case .failure(let error):
+                        print(error)
+                        finish(false)
+                    }
+                },
+                onCancellation: {
+                    if case .pickingRoot = phase {
+                        finish(false)
+                    }
+                }
+            )
             .task {
                 try? await Task.sleep(for: .milliseconds(200))
                 showFileImporter = true
             }
-            .onChange(of: showFileImporter) { oldValue, newValue in
-                if oldValue, !newValue, !opened {
-                    authContinuation.resume(returning: false)
+            .onDisappear { finish(false) }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if case let .browsing(rootURL, subpath, subfolders) = phase {
+            List {
+                Section {
+                    Label(([rootURL.lastPathComponent] + subpath).joined(separator: "/"), systemImage: "folder")
+                    Button("Choose a different folder") {
+                        rootURL.stopAccessingSecurityScopedResource()
+                        phase = .pickingRoot
+                        showFileImporter = true
+                    }
+                } header: {
+                    Text("Current folder")
+                }
+                Section {
+                    if !subpath.isEmpty {
+                        Button {
+                            browse(rootURL: rootURL, subpath: Array(subpath.dropLast()))
+                        } label: {
+                            Label("Parent folder", systemImage: "arrow.up")
+                        }
+                    }
+                    ForEach(subfolders, id: \.self) { folder in
+                        Button {
+                            browse(rootURL: rootURL, subpath: subpath + [folder])
+                        } label: {
+                            Label {
+                                Text(folder).foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: "folder.fill").foregroundStyle(.blue)
+                            }
+                        }
+                    }
+                    if subfolders.isEmpty {
+                        Text("No subfolders").foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Subfolders")
+                }
+                Section {
+                    Button("Use this folder") { useFolder(rootURL: rootURL, subpath: subpath) }
+                        .frame(maxWidth: .infinity)
+                        .bold()
                 }
             }
+        } else {
+            ProgressView("Connecting...")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func browse(rootURL: URL, subpath: [String]) {
+        let folder = FilesStorage.effectiveRoot(from: rootURL, subpath: subpath.joined(separator: "/"))
+        phase = .browsing(rootURL: rootURL, subpath: subpath, subfolders: Self.subfolders(of: folder))
+    }
+
+    // shortcut: lists on the main thread, move off it if slow file providers make the picker stutter
+    private static func subfolders(of url: URL) -> [String] {
+        let children = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+        return children
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .map(\.lastPathComponent)
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    private func useFolder(rootURL: URL, subpath: [String]) {
+        guard case .browsing = phase else { return }
+        phase = .finished
+        // the picker grants access to the root only: bookmark it, the subfolder is resolved below it on each use
+        let bookmark = try? rootURL.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+        rootURL.stopAccessingSecurityScopedResource()
+        guard let bookmark else {
+            authContinuation.resume(returning: false)
+            return
+        }
+        Task {
+            await save(bookmark, subpath.joined(separator: "/"))
+            authContinuation.resume(returning: true)
+        }
+    }
+
+    private func finish(_ result: Bool) {
+        switch phase {
+        case .finished:
+            return
+        case let .browsing(rootURL, _, _):
+            rootURL.stopAccessingSecurityScopedResource()
+        case .pickingRoot:
+            break
+        }
+        phase = .finished
+        authContinuation.resume(returning: result)
     }
 }
 
@@ -95,14 +193,55 @@ public class FilesStorage: RemoteStorageBase {
         }
     }
     
+    var cache_rootSubpath = ""
+    /// subfolder below the bookmarked root used as this storage's root, "" for the bookmarked folder itself
+    func rootSubpath() async -> String {
+        if let name = storageName, let subpath: String = await getKeyChain(key: "\(name)_rootSubpath") {
+            cache_rootSubpath = subpath
+        }
+        return cache_rootSubpath
+    }
+    
+    func effectiveRoot(from baseUrl: URL) async -> URL {
+        FilesStorage.effectiveRoot(from: baseUrl, subpath: await rootSubpath())
+    }
+    
+    class func effectiveRoot(from baseUrl: URL, subpath: String) -> URL {
+        subpath.split(separator: "/").reduce(baseUrl) { $0.appendingPathComponent(String($1), isDirectory: true) }
+    }
+    
+    public override func connectionSummary() async -> LocationConnectionSummary {
+        var isStale = false
+        guard let url = try? await URL(resolvingBookmarkData: bookmarkData(), bookmarkDataIsStale: &isStale) else {
+            return LocationConnectionSummary()
+        }
+        let subpath = await rootSubpath()
+        let folderPath = subpath.isEmpty ? url.lastPathComponent : "\(url.lastPathComponent)/\(subpath)"
+        let source: String
+        if url.path.contains("Mobile Documents") || FileManager.default.isUbiquitousItem(at: url) {
+            source = "iCloud Drive"
+        } else {
+            source = await MainActor.run { UIDevice.current.model }
+        }
+        return LocationConnectionSummary(path: "\(source) - /\(folderPath)")
+    }
+    
     public override func auth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void,  webAuthenticationSession: WebAuthenticationSession, selectItem: @escaping () async -> (String, String)?) async -> Bool {
         os_log("%{public}@", log: log, type: .debug, "auth(files:\(storageName ?? ""))")
         
         let authRet = await withCheckedContinuation { authContinuation in
             Task {
                 let presentRet = await withCheckedContinuation { continuation in
-                    callback(FileStorageSelectUIView(authContinuation: authContinuation) { bookmarkData in
-                        let _ = await self.setKeyChain(key: "\(self.storageName ?? "")_bookmarkData", value: bookmarkData.base64EncodedString())
+                    callback(FileStorageSelectUIView(authContinuation: authContinuation) { bookmarkData, subpath in
+                        let name = self.storageName ?? ""
+                        let _ = await self.setKeyChain(key: "\(name)_bookmarkData", value: bookmarkData.base64EncodedString())
+                        if subpath.isEmpty {
+                            let _ = await self.delKeyChain(key: "\(name)_rootSubpath")
+                        } else {
+                            let _ = await self.setKeyChain(key: "\(name)_rootSubpath", value: subpath)
+                        }
+                        self.cache_bookmarkData = bookmarkData
+                        self.cache_rootSubpath = subpath
                     }, continuation)
                 }
                 guard presentRet else {
@@ -114,9 +253,26 @@ public class FilesStorage: RemoteStorageBase {
         return authRet
     }
     
+    public override var canReauth: Bool {
+        get async { true }
+    }
+    
+    /// Picks another folder. The bookmark is written only when the user confirms one, so a cancel keeps the current folder.
+    public override func reauth(callback: @escaping (any View, CheckedContinuation<Bool, Never>) -> Void, webAuthenticationSession: WebAuthenticationSession) async -> ReauthResult {
+        guard await auth(callback: callback, webAuthenticationSession: webAuthenticationSession, selectItem: { nil }) else {
+            return .cancelled
+        }
+        // the listing belongs to the previous folder
+        if let name = storageName {
+            await deleteItems(name: name)
+        }
+        return .success
+    }
+    
     public override func logout() async {
         if let name = storageName {
             let _ = await delKeyChain(key: "\(name)_bookmarkData")
+            let _ = await delKeyChain(key: "\(name)_rootSubpath")
         }
         await super.logout()
     }
@@ -138,9 +294,11 @@ public class FilesStorage: RemoteStorageBase {
             var error: NSError? = nil
             let storage = storageName ?? ""
             
+            let subpath = await rootSubpath()
             return await withCheckedContinuation { continuation in
                 NSFileCoordinator().coordinate(readingItemAt: url, error: &error) { (baseUrl) in
-                    var targetURL = baseUrl
+                    let effectiveBase = FilesStorage.effectiveRoot(from: baseUrl, subpath: subpath)
+                    var targetURL = effectiveBase
                     if fileId != "" {
                         targetURL.appendPathComponent(fileId, conformingTo: .data)
                     }
@@ -156,7 +314,7 @@ public class FilesStorage: RemoteStorageBase {
                         // an item whose attributes cannot be read is treated as gone
                         guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
                               values.isRegularFile == true || values.isDirectory == true,
-                              let id = FilesStorage.getIdFromURL(url: fileURL, baseUrl: baseUrl) else {
+                              let id = FilesStorage.getIdFromURL(url: fileURL, baseUrl: effectiveBase) else {
                             return nil
                         }
                         let folder = values.isDirectory == true
@@ -331,9 +489,11 @@ public class FilesStorage: RemoteStorageBase {
             
             // Use file coordination for reading and writing any of the URL’s content.
             var error: NSError? = nil
+            let subpath = await rootSubpath()
             return await withCheckedContinuation { continuation in
                 NSFileCoordinator().coordinate(readingItemAt: url, error: &error) { (url) in
-                    var targetURL = url
+                    let effectiveBase = FilesStorage.effectiveRoot(from: url, subpath: subpath)
+                    var targetURL = effectiveBase
                     if fileId != "" {
                         targetURL.appendPathComponent(fileId, conformingTo: .data)
                     }
@@ -415,9 +575,11 @@ public class FilesStorage: RemoteStorageBase {
             
             var error: NSError? = nil
             let storage = storageName ?? ""
+            let subpath = await rootSubpath()
             return await withCheckedContinuation { continuation in
                 NSFileCoordinator().coordinate(writingItemAt: url, error: &error) { (baseUrl) in
-                    var targetURL = baseUrl
+                    let effectiveBase = FilesStorage.effectiveRoot(from: baseUrl, subpath: subpath)
+                    var targetURL = effectiveBase
                     if parentId != "" {
                         targetURL = targetURL.appendingPathComponent(parentId, isDirectory: true)
                     }
@@ -434,10 +596,10 @@ public class FilesStorage: RemoteStorageBase {
                         let viewContext = CloudFactory.shared.data.backgroundContext
                         Task {
                             await viewContext.perform {
-                                FilesStorage.storeItem(item: targetURL, baseUrl: baseUrl, parentFileId: parentId, parentPath: parentPath, storageName: storage, context: viewContext)
+                                FilesStorage.storeItem(item: targetURL, baseUrl: effectiveBase, parentFileId: parentId, parentPath: parentPath, storageName: storage, context: viewContext)
                                 try? viewContext.save()
                             }
-                            let id = FilesStorage.getIdFromURL(url: targetURL, baseUrl: baseUrl)
+                            let id = FilesStorage.getIdFromURL(url: targetURL, baseUrl: effectiveBase)
                             continuation.resume(returning: id)
                         }
                     }
@@ -468,13 +630,14 @@ public class FilesStorage: RemoteStorageBase {
                 let _ = await self.setKeyChain(key: "\(self.storageName ?? "")_bookmarkData", value: bookmarkData.base64EncodedString())
             }
             
-            var targetURL = url
+            let effectiveURL = await effectiveRoot(from: url)
+            var targetURL = effectiveURL
             var parentPath = ""
             if toParentId != "" {
-                targetURL = url.appending(path: toParentId)
+                targetURL = effectiveURL.appending(path: toParentId)
                 parentPath = await getParentPath(parentId: toParentId) ?? ""
             }
-            let fromURL = url.appending(path: fileId)
+            let fromURL = effectiveURL.appending(path: fileId)
             let name = fromURL.lastPathComponent
             
             guard url.startAccessingSecurityScopedResource() else { return nil }
@@ -482,8 +645,10 @@ public class FilesStorage: RemoteStorageBase {
             
             var error: NSError? = nil
             let storage = storageName ?? ""
+            let subpath = await rootSubpath()
             return await withCheckedContinuation { continuation in
                 NSFileCoordinator().coordinate(writingItemAt: url, error: &error) { (baseUrl) in
+                    let effectiveBase = FilesStorage.effectiveRoot(from: baseUrl, subpath: subpath)
                     guard baseUrl.startAccessingSecurityScopedResource() else {
                         continuation.resume(returning: nil)
                         return
@@ -505,10 +670,10 @@ public class FilesStorage: RemoteStorageBase {
                                         RemoteStorageBase.cascadeDelete(item: object, in: viewContext)
                                     }
                                 }
-                                FilesStorage.storeItem(item: targetURL, baseUrl: baseUrl, parentFileId: toParentId, parentPath: parentPath, storageName: storage, context: viewContext)
+                                FilesStorage.storeItem(item: targetURL, baseUrl: effectiveBase, parentFileId: toParentId, parentPath: parentPath, storageName: storage, context: viewContext)
                                 try? viewContext.save()
                             }
-                            let id = FilesStorage.getIdFromURL(url: targetURL, baseUrl: baseUrl)
+                            let id = FilesStorage.getIdFromURL(url: targetURL, baseUrl: effectiveBase)
                             await CloudFactory.shared.cache.remove(storage: storage, id: fileId)
                             continuation.resume(returning: id)
                         }
@@ -545,9 +710,11 @@ public class FilesStorage: RemoteStorageBase {
             
             var error: NSError? = nil
             let storage = storageName ?? ""
+            let subpath = await rootSubpath()
             return await withCheckedContinuation { continuation in
                 NSFileCoordinator().coordinate(writingItemAt: url, error: &error) { (baseUrl) in
-                    var targetURL = baseUrl
+                    let effectiveBase = FilesStorage.effectiveRoot(from: baseUrl, subpath: subpath)
+                    var targetURL = effectiveBase
                     targetURL.appendPathComponent(fileId, conformingTo: .data)
                     
                     guard baseUrl.startAccessingSecurityScopedResource() else {
@@ -606,9 +773,11 @@ public class FilesStorage: RemoteStorageBase {
             
             var error: NSError? = nil
             let storage = storageName ?? ""
+            let subpath = await rootSubpath()
             return await withCheckedContinuation { continuation in
                 NSFileCoordinator().coordinate(writingItemAt: url, error: &error) { (baseUrl) in
-                    let fromURL = baseUrl.appendingPathComponent(fileId)
+                    let effectiveBase = FilesStorage.effectiveRoot(from: baseUrl, subpath: subpath)
+                    let fromURL = effectiveBase.appendingPathComponent(fileId)
                     let newURL = fromURL.deletingLastPathComponent().appendingPathComponent(newname)
                     
                     guard baseUrl.startAccessingSecurityScopedResource() else {
@@ -635,10 +804,10 @@ public class FilesStorage: RemoteStorageBase {
                                         RemoteStorageBase.cascadeDelete(item: object, in: viewContext)
                                     }
                                 }
-                                FilesStorage.storeItem(item: newURL, baseUrl: baseUrl, parentFileId: parentId, parentPath: parentPath, storageName: storage, context: viewContext)
+                                FilesStorage.storeItem(item: newURL, baseUrl: effectiveBase, parentFileId: parentId, parentPath: parentPath, storageName: storage, context: viewContext)
                                 try? viewContext.save()
                             }
-                            let id = FilesStorage.getIdFromURL(url: newURL, baseUrl: baseUrl)
+                            let id = FilesStorage.getIdFromURL(url: newURL, baseUrl: effectiveBase)
                             await CloudFactory.shared.cache.remove(storage: storage, id: fileId)
                             continuation.resume(returning: id)
                         }
@@ -676,9 +845,11 @@ public class FilesStorage: RemoteStorageBase {
             
             var error: NSError? = nil
             let storage = storageName ?? ""
+            let subpath = await rootSubpath()
             return await withCheckedContinuation { continuation in
                 NSFileCoordinator().coordinate(writingItemAt: url, error: &error) { (baseUrl) in
-                    let targetURL = baseUrl.appendingPathComponent(fileId)
+                    let effectiveBase = FilesStorage.effectiveRoot(from: baseUrl, subpath: subpath)
+                    let targetURL = effectiveBase.appendingPathComponent(fileId)
                     
                     guard baseUrl.startAccessingSecurityScopedResource() else {
                         continuation.resume(returning: nil)
@@ -691,10 +862,10 @@ public class FilesStorage: RemoteStorageBase {
                         let viewContext = CloudFactory.shared.data.backgroundContext
                         Task {
                             await viewContext.perform {
-                                FilesStorage.storeItem(item: targetURL, baseUrl: baseUrl, storageName: storage, context: viewContext)
+                                FilesStorage.storeItem(item: targetURL, baseUrl: effectiveBase, storageName: storage, context: viewContext)
                                 try? viewContext.save()
                             }
-                            let id = FilesStorage.getIdFromURL(url: targetURL, baseUrl: baseUrl)
+                            let id = FilesStorage.getIdFromURL(url: targetURL, baseUrl: effectiveBase)
                             continuation.resume(returning: id)
                         }
                     }
@@ -736,11 +907,13 @@ public class FilesStorage: RemoteStorageBase {
         
         var error: NSError? = nil
         let storage = storageName ?? ""
+        let subpath = await rootSubpath()
         return await withCheckedContinuation { continuation in
             NSFileCoordinator().coordinate(writingItemAt: url, error: &error) { (baseUrl) in
-                var newURL = baseUrl
+                let effectiveBase = FilesStorage.effectiveRoot(from: baseUrl, subpath: subpath)
+                var newURL = effectiveBase
                 if parentId != "" {
-                    newURL = baseUrl.appendingPathComponent(parentId)
+                    newURL = effectiveBase.appendingPathComponent(parentId)
                 }
                 newURL = newURL.appendingPathComponent(uploadname)
                 
@@ -769,10 +942,10 @@ public class FilesStorage: RemoteStorageBase {
                     let viewContext = CloudFactory.shared.data.backgroundContext
                     Task {
                         await viewContext.perform {
-                            FilesStorage.storeItem(item: newURL, baseUrl: baseUrl, parentFileId: parentId, parentPath: parentPath, storageName: storage, context: viewContext)
+                            FilesStorage.storeItem(item: newURL, baseUrl: effectiveBase, parentFileId: parentId, parentPath: parentPath, storageName: storage, context: viewContext)
                             try? viewContext.save()
                         }
-                        let id = FilesStorage.getIdFromURL(url: newURL, baseUrl: baseUrl)
+                        let id = FilesStorage.getIdFromURL(url: newURL, baseUrl: effectiveBase)
                         continuation.resume(returning: id)
                         try? await progress?(Int64(fileSize), Int64(fileSize))
                     }

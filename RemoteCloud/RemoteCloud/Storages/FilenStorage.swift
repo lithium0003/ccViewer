@@ -609,6 +609,7 @@ public class FilenStorage: NetworkStorage, URLSessionDataDelegate {
         let _ = await setKeyChain(key: "\(storageName ?? "")_accessBaseFolder", value: newBaseFolder)
         let _ = await setKeyChain(key: "\(storageName ?? "")_accessAuthVersion", value: "\(authVersion)")
         let _ = await setKeyChain(key: "\(storageName ?? "")_accessHmacKey", value: newHmacKey)
+        await saveAccountEmail(email)
         cache_authVersion = authVersion
         cache_hmacKey = newHmacKey
         os_log("%{public}@", log: log, type: .info, "signed in: auth v\(authVersion), \(plainMasterKeys.components(separatedBy: "|").count) key(s), hmac key \(newHmacKey == "" ? "no" : "yes") (Filen:\(storageName ?? ""))")

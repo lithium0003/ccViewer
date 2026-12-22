@@ -230,17 +230,6 @@ struct SettingUIView: View {
             } header: {
                 Text("App infomation")
             }
-            
-            Section {
-                Button {
-                    UserDefaults.standard.set(false, forKey: "tutorial")
-                    UserStateObject.shared.tutorial = false
-                } label: {
-                    Text("Show again")
-                }
-            } header: {
-                Text("Tutorial")
-            }
 
             Section {
                 Toggle("Upload in background", isOn: $uploadInBackground)

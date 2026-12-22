@@ -22,7 +22,8 @@ struct WebLoginView: View {
     let authContinuation: CheckedContinuation<Bool, Never>
 
     var body: some View {
-        Color.clear
+        ProgressView("Connecting...")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task {
                 try? await Task.sleep(for: .seconds(1))
                 do {
@@ -241,9 +242,11 @@ public class NetworkStorage: RemoteStorageBase {
             let _ = await delKeyChain(key: "\(name)_accessToken")
             let _ = await delKeyChain(key: "\(name)_refreshToken")
             let _ = await delKeyChain(key: "\(name)_accountId")
+            let _ = await delKeyChain(key: "\(name)_accountEmail")
             await tokenCache.clear()
         }
         cache_accountId = ""
+        cache_accountEmail = ""
         reauthRefused = false
         await super.logout()
     }
@@ -257,6 +260,10 @@ public class NetworkStorage: RemoteStorageBase {
     var forceSignIn = false
     /// Why the last sign-in did not work. nil when the user just closed it.
     var lastAuthError: String?
+
+    public override func lastAuthErrorMessage() async -> String? {
+        lastAuthError
+    }
     /// The last sign-in was to another account than the one of this storage.
     var signedInDifferentAccount = false
     
@@ -273,10 +280,46 @@ public class NetworkStorage: RemoteStorageBase {
         return cache_accountId
     }
     
+    /// false while another registered storage of this service may hold a grant of the same account.
+    func mayRevokeRemoteToken() async -> Bool {
+        var peers: [(service: CloudStorages, accountId: String?)] = []
+        for (_, storage) in await CloudFactory.shared.storageList.get() {
+            guard let other = storage as? NetworkStorage, other !== self else { continue }
+            peers.append((other.getStorageType(), await other.savedAccountId()))
+        }
+        return shouldRevokeRemoteToken(provider: getStorageType(), accountId: await savedAccountId(), survivingPeers: peers)
+    }
+
     func saveAccountId(_ id: String) async {
         guard let name = storageName, id != "" else { return }
         cache_accountId = id
         _ = await setKeyChain(key: "\(name)_accountId", value: id)
+    }
+
+    var cache_accountEmail = ""
+    func savedAccountEmail() async -> String {
+        if cache_accountEmail != "" {
+            return cache_accountEmail
+        }
+        if let name = storageName, let email = await getKeyChain(key: "\(name)_accountEmail") {
+            cache_accountEmail = email
+        }
+        return cache_accountEmail
+    }
+
+    func saveAccountEmail(_ email: String) async {
+        guard let name = storageName, email != "" else { return }
+        cache_accountEmail = email
+        _ = await setKeyChain(key: "\(name)_accountEmail", value: email)
+    }
+
+    public override func connectionSummary() async -> LocationConnectionSummary {
+        let email = await savedAccountEmail()
+        if !email.isEmpty {
+            return LocationConnectionSummary(account: email)
+        }
+        let id = await savedAccountId()
+        return LocationConnectionSummary(account: id.isEmpty ? nil : id)
     }
     
     /// Asks the service for the id of the account of a token. nil when it could not be asked.

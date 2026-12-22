@@ -26,19 +26,13 @@ struct SelectItemsUIView: View {
         }
     }
     @State var isLoading = false
+    @State private var currentPath: String?
 
     let formatString = DateFormatter.dateFormat(fromTemplate: "yyyyMMdd", options: 0, locale: Locale.current)!
     var f: DateFormatter {
         let f = DateFormatter()
         f.dateFormat = formatString + " HH:mm:ss"
         return f
-    }
-    var formatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
-        formatter.groupingSize = 3
-        return formatter
     }
     var formatter2: ByteCountFormatter {
         let formatter2 = ByteCountFormatter()
@@ -82,6 +76,25 @@ struct SelectItemsUIView: View {
         else if let item = await CloudFactory.shared.data.getData(storage: storage, fileId: fileid) {
             title = item.path ?? ""
         }
+        currentPath = fileid == "" ? nil : await CloudFactory.shared.data.getData(storage: storage, fileId: fileid)?.path
+    }
+
+    func loadStorages() async {
+        let s = await CloudFactory.shared.selectableStorages()
+        storagasList = s.keys.sorted()
+        storageImage = Dictionary(s.map({ ($0.key, CloudFactory.shared.getIcon(service: $0.value.getStorageType())) }).filter({ ($0.1 != nil) }).map({ ($0.0, $0.1!) }), uniquingKeysWith: { $1 })
+    }
+
+    func confirm() {
+        env.storage = storage
+        env.fileid = fileid
+        while let last = env.path.last, case .select(_, _) = last {
+            env.path.removeLast()
+        }
+        if let continuation = env.continuation {
+            env.continuation = nil
+            continuation.resume(returning: true)
+        }
     }
     
     func sortButton(key: LocalizedStringKey, idx: Int) -> some View {
@@ -124,15 +137,11 @@ struct SelectItemsUIView: View {
                     CloudFactory.shared.subject
                         .sink { _ in
                             Task {
-                                let s = await CloudFactory.shared.storageList.get()
-                                storagasList = s.keys.sorted()
-                                storageImage = Dictionary(s.map({ ($0.key, CloudFactory.shared.getIcon(service: $0.value.getStorageType())) }).filter({ ($0.1 != nil) }).map({ ($0.0, $0.1!) }), uniquingKeysWith: { $1 })
+                                await loadStorages()
                             }
                         }
                         .store(in: &cancellables)
-                    let s = await CloudFactory.shared.storageList.get()
-                    storagasList = s.keys.sorted()
-                    storageImage = Dictionary(s.map({ ($0.key, CloudFactory.shared.getIcon(service: $0.value.getStorageType())) }).filter({ ($0.1 != nil) }).map({ ($0.0, $0.1!) }), uniquingKeysWith: { $1 })
+                    await loadStorages()
                 }
             }
             else {
@@ -140,39 +149,20 @@ struct SelectItemsUIView: View {
                     ForEach(searchedItems, id: \.self) { item in
                         if item.folder {
                             NavigationLink(value: HomePath.select(storage: storage, fileid: item.id ?? "")) {
-                                VStack(alignment: .leading) {
-                                    Text(verbatim: item.name ?? "")
-                                        .font(.headline)
-                                    if let mdate = item.mdate {
-                                        Text(verbatim: "\(f.string(from: mdate))\tfolder")
-                                            .font(.footnote)
-                                    }
-                                    else {
-                                        Text(verbatim: "\tfolder")
-                                            .font(.footnote)
-                                    }
-                                }
+                                ItemRowView(item: item, dateFormatter: f, byteFormatter: formatter2)
                             }
                             .listRowBackground(Color("FolderColor"))
                         }
                         else {
-                            VStack(alignment: .leading) {
-                                Text(verbatim: item.name ?? "")
-                                    .font(.headline)
-                                if let mdate = item.mdate {
-                                    Text(verbatim: "\(f.string(from: mdate))\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                        .font(.footnote)
-                                }
-                                else {
-                                    Text(verbatim: "\t\(formatter2.string(fromByteCount: Int64(item.size))) (\(formatter.string(from: item.size as NSNumber) ?? "0") bytes) \t\(item.subinfo ?? "")")
-                                        .font(.footnote)
-                                }
-                            }
+                            ItemRowView(item: item, dateFormatter: f, byteFormatter: formatter2)
                         }
                     }
                 }
                 .scrollContentBackground(.hidden)
                 .background(Color("RootSelectColor"))
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    currentFolderBanner
+                }
                 .searchable(text: $searchText)
                 .refreshable {
                     await reload()
@@ -187,44 +177,27 @@ struct SelectItemsUIView: View {
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button(role: .cancel) {
+                        Button("Cancel", role: .cancel) {
+                            let continuation = env.continuation
+                            env.continuation = nil
                             while let last = env.path.last, case .select(_, _) = last {
                                 env.path.removeLast()
                             }
-                        } label: {
-                            Image(systemName: "xmark")
+                            continuation?.resume(returning: false)
                         }
                     }
 
                     ToolbarItem(placement: .confirmationAction) {
                         if #available(iOS 26.0, *) {
-                            Button(role: .confirm) {
-                                env.storage = storage
-                                env.fileid = fileid
-                                while let last = env.path.last, case .select(_, _) = last {
-                                    env.path.removeLast()
-                                }
-                                if let continuation = env.continuation {
-                                    env.continuation = nil
-                                    continuation.resume(returning: true)
-                                }
-                            } label: {
-                                Image(systemName: "checkmark")
+                            Button("Use this folder", role: .confirm) {
+                                confirm()
                             }
+                            .disabled(isLoading)
                         } else {
-                            Button() {
-                                env.storage = storage
-                                env.fileid = fileid
-                                while let last = env.path.last, case .select(_, _) = last {
-                                    env.path.removeLast()
-                                }
-                                if let continuation = env.continuation {
-                                    env.continuation = nil
-                                    continuation.resume(returning: true)
-                                }
-                            } label: {
-                                Image(systemName: "checkmark")
+                            Button("Use this folder") {
+                                confirm()
                             }
+                            .disabled(isLoading)
                         }
                     }
                 }
@@ -242,6 +215,30 @@ struct SelectItemsUIView: View {
             }
         }
         .navigationTitle(title)
+    }
+
+    private var currentFolderBanner: some View {
+        let location = formatFolderDisplayPath(storage: storage, path: currentPath)
+        return VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Current folder")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(verbatim: location)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(3)
+                    .truncationMode(.middle)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text("Current folder: \(location)"))
+            Text("**Use this folder** selects the folder that is open now.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 }
 

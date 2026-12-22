@@ -18,6 +18,16 @@ internal import AuthenticationServices
     var fileid: String?
     var path = [HomePath]() {
         didSet {
+            // leaving the item selection without confirming it (back swipe, pop) is a cancel
+            if case .select(_, _) = oldValue.last, storage == nil, fileid == nil, let cont = continuation {
+                if let last = path.last, case .select(_, _) = last {
+                    // pass
+                } else {
+                    continuation = nil
+                    cont.resume(returning: false)
+                    return
+                }
+            }
             if let last = path.last {
                 if case .select(_, _) = last {
                     // pass
@@ -33,11 +43,13 @@ internal import AuthenticationServices
     }
     var continuation: CheckedContinuation<Bool, Never>?
     var authView: (any View)?
+    /// A location connected for an encrypted folder setup, picked up by EncryptedFolderSetupUIView
+    var connectedLocation: String?
 }
 
 struct AuthProxyView: View {
     @Binding var env: UserEnvObject
-    
+
     var body: some View {
         if let authView = env.authView {
             AnyView(authView)
@@ -61,6 +73,9 @@ enum HomePath: Hashable {
     case setting
     case select(storage: String, fileid: String)
     case storage
+    case encryptedFolder
+    case connectBacking
+    case manageLocations
     case auth
     case playlist(name: String)
     case shop
@@ -68,7 +83,7 @@ enum HomePath: Hashable {
     var toString: LocalizedStringKey {
         switch self {
         case .root:
-            "Root"
+            "Browse"
         case let .items(storage: storage, fileid: fileid):
             "\(storage):\(fileid)"
         case .open:
@@ -85,6 +100,12 @@ enum HomePath: Hashable {
             "\(storage):\(fileid)"
         case .storage:
             "Storages"
+        case .encryptedFolder:
+            "Open encrypted folder"
+        case .connectBacking:
+            "Connect a new location"
+        case .manageLocations:
+            "Manage locations"
         case .auth:
             "Auth"
         case let .playlist(name: name):
@@ -93,9 +114,9 @@ enum HomePath: Hashable {
             "Shop"
         }
     }
-    
+
     @ViewBuilder
-    func Destination(env: Binding<UserEnvObject>) -> some View{
+    func Destination(env: Binding<UserEnvObject>, locations: LocationListModel) -> some View {
         switch self {
         case .root:
             EmptyView()
@@ -115,6 +136,12 @@ enum HomePath: Hashable {
             SelectItemsUIView(storage: storage, fileid: fileid, env: env)
         case .storage:
             NewStorageUIView(env: env)
+        case .encryptedFolder:
+            EncryptedFolderSetupUIView(env: env)
+        case .connectBacking:
+            NewStorageUIView(env: env, onConnected: { env.wrappedValue.connectedLocation = $0 })
+        case .manageLocations:
+            ManageLocationsUIView(locations: locations, env: env)
         case .auth:
             AuthProxyView(env: env)
         case let .playlist(name: name):
@@ -128,36 +155,16 @@ enum HomePath: Hashable {
 struct MainUIView: View {
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @State var env = UserEnvObject()
-    @State var storagasList: [String] = []
-    @State var storageImage: [String: UIImage] = [:]
+    @StateObject private var locations = LocationListModel()
     // storages whose saved sign-in was refused, and storages which can sign in again
-    @State var needsReauth: Set<String> = []
-    @State var canReauth: Set<String> = []
-    @State var reauthResult: ReauthResult?
+    @State private var needsReauth: Set<String> = []
+    @State private var canReauth: Set<String> = []
+    @State private var reauthResult: ReauthResult?
+    @State private var downloading = false
+    @State private var uploading = false
+    @State private var showingHelp = false
+    @State private var cancellables = Set<AnyCancellable>()
 
-    @State var downloading = false
-    @State var uploading = false
-    @State var cancellables = Set<AnyCancellable>()
-
-    @State var importing = false
-    @State var isLoading = false
-
-    @State private var toBeDeleted: IndexSet?
-    @State private var showingDeleteAlert = false
-    @State private var showingRestoreAlert = false
-
-    func rowReplace(_ from: IndexSet, _ to: Int) {
-        storagasList.move(fromOffsets: from, toOffset: to)
-        Task {
-            await CloudFactory.shared.setShowList(storagasList)
-        }
-    }
-    
-    func rowRemove(from source: IndexSet) {
-        toBeDeleted = source
-        showingDeleteAlert = true
-    }
-    
     func refreshReauthState() async {
         var needs: Set<String> = []
         var can: Set<String> = []
@@ -174,43 +181,31 @@ struct MainUIView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $env.path){
-            ZStack {
-                List {
-                    Section {
-                        HStack {
-                            Image(systemName: "plus")
-                                .font(.largeTitle)
-                            Text("Add new storage")
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                        .onLongPressGesture {
-                            if storageImage.count != storagasList.count {
-                                showingRestoreAlert.toggle()
-                            }
-                            else {
-                                env.path.append(.storage)
-                            }
-                        }
-                        .onTapGesture {
-                            env.path.append(.storage)
-                        }
-                    }
-                    Section {
-                        ForEach(storagasList, id: \.self) { name in
+        NavigationStack(path: $env.path) {
+            List {
+                Section("Locations") {
+                    LocationTableHeader()
+                    ForEach(locations.preferences.visible, id: \.self) { name in
+                        if let location = locations.details[name] {
                             NavigationLink(value: HomePath.items(storage: name, fileid: "")) {
                                 HStack {
-                                    if let image = storageImage[name] {
-                                        Image(uiImage: image)
-                                    }
-                                    Text(verbatim: name)
-                                        .font(.headline)
+                                    LocationRowLabel(location: location, tableStyle: true)
                                     if needsReauth.contains(name) {
-                                        Spacer()
                                         Image(systemName: "exclamationmark.triangle.fill")
                                             .foregroundStyle(.orange)
                                     }
+                                }
+                            }
+                            .swipeActions {
+                                if !LocationPreferences.isLocal(name) {
+                                    Button("Disconnect", role: .destructive) {
+                                        locations.requestDisconnect(for: name)
+                                    }
+                                    .disabled(locations.isSaving)
+                                    Button("Hide") {
+                                        locations.setVisible(name, false)
+                                    }
+                                    .disabled(locations.isSaving)
                                 }
                             }
                             .contextMenu {
@@ -226,103 +221,23 @@ struct MainUIView: View {
                                 }
                             }
                         }
-                        .onMove(perform: rowReplace)
-                        .onDelete(perform: rowRemove)
                     }
-                    Section {
+                }
+                Section {
+                    NavigationLink(value: HomePath.playlist(name: "default")) {
                         HStack {
-                            Image("playlist").renderingMode(.template)
+                            Image("playlist")
+                                .renderingMode(.template)
+                                .accessibilityHidden(true)
                             Text("Playlist")
-                            Spacer()
                         }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
-                        .onTapGesture {
-                            env.path.append(.playlist(name: "default"))
-                        }
-                    }
-                }
-
-                if isLoading {
-                    ProgressView()
-                        .padding(30)
-                        .background {
-                            Color(uiColor: .systemBackground)
-                                .opacity(0.9)
-                        }
-                        .scaleEffect(3)
-                        .cornerRadius(10)
-                }
-            }
-            .alert("Restore", isPresented: $showingRestoreAlert) {
-                if #available(iOS 26.0, *) {
-                    Button(role: .confirm) {
-                        Task {
-                            await CloudFactory.shared.setShowList([])
-                        }
-                    } label: {
-                        Text("Show all")
-                    }
-                    Button(role: .cancel) {
-                    }
-                } else {
-                    Button("Show all") {
-                        Task {
-                            await CloudFactory.shared.setShowList([])
-                        }
-                    }
-                    Button("Cancel", role: .cancel) {
                     }
                 }
             }
-            .alert("Delete", isPresented: $showingDeleteAlert) {
-                Button(role: .destructive) {
-                    if let delIdx = toBeDeleted {
-                        let delTagname = delIdx.map({ storagasList[$0] }).filter({ $0 != "Local" })
-                        for tag in delTagname {
-                            Task {
-                                await CloudFactory.shared.delStorage(tagname: tag)
-                            }
-                        }
-                    }
-                } label: {
-                    Text("Logout")
-                }
-                
-                if #available(iOS 26.0, *) {
-                    Button(role: .confirm) {
-                        if let delIdx = toBeDeleted {
-                            storagasList.remove(atOffsets: delIdx)
-                            Task {
-                                await CloudFactory.shared.setShowList(storagasList)
-                            }
-                        }
-                    } label: {
-                        Text("Hide")
-                    }
-                } else {
-                    Button() {
-                        if let delIdx = toBeDeleted {
-                            storagasList.remove(atOffsets: delIdx)
-                            Task {
-                                await CloudFactory.shared.setShowList(storagasList)
-                            }
-                        }
-                    } label: {
-                        Text("Hide")
-                    }
-                }
-                
-                if #available(iOS 26.0, *) {
-                    Button(role: .cancel) {
-                        toBeDeleted = nil
-                    }
-                } else {
-                    Button("Cancel", role: .cancel) {
-                        toBeDeleted = nil
-                    }
-                }
-            } message: {
-                Text("Select the storage just to hide or logout.")
+            .overlay {
+                if locations.isLoading { ProgressView() }
             }
             .reauthAlert($reauthResult)
             .onAppear {
@@ -334,78 +249,83 @@ struct MainUIView: View {
             .navigationTitle(HomePath.root.toString)
             .toolbarTitleDisplayMode(.inline)
             .navigationDestination(for: HomePath.self) { appended in
-                appended.Destination(env: $env)
+                appended.Destination(env: $env, locations: locations)
                     .navigationTitle(appended.toString)
                     .toolbarTitleDisplayMode(.inline)
             }
             .toolbar {
-                ToolbarItem() {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingHelp = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(Text("Help"))
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink(value: HomePath.storage) {
+                        Image(systemName: "plus")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(Text("Add new storage"))
+                    NavigationLink(value: HomePath.manageLocations) {
+                        Image(systemName: "slider.horizontal.3")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(Text("Manage locations"))
                     NavigationLink(value: HomePath.setting) {
                         Image(systemName: "gear")
+                            .frame(minWidth: 44, minHeight: 44)
                     }
+                    .accessibilityLabel(Text("Setting"))
                 }
-                
                 if UserStateObject.shared.isPassworded {
                     ToolbarItem(placement: .navigation) {
                         Button {
                             UserStateObject.shared.locked.toggle()
                         } label: {
                             Image(systemName: "lock")
+                                .frame(minWidth: 44, minHeight: 44)
                         }
+                        .accessibilityLabel(Text("Lock"))
                     }
                 }
-                
                 if downloading {
-                    ToolbarItem(placement: .status) {
-                        DownloadProgressUIView()
-                    }
+                    ToolbarItem(placement: .status) { DownloadProgressUIView() }
                 }
                 if uploading {
-                    ToolbarItem(placement: .status) {
-                        UploadProgressUIView()
-                    }
+                    ToolbarItem(placement: .status) { UploadProgressUIView() }
                 }
             }
             .task {
+                // The root can reappear after navigation; keep only one subscription set.
+                cancellables.removeAll()
                 DownloadProgressManeger.shared.subject
                     .sink { _ in
-                        Task {
-                            downloading = await DownloadProgressManeger.shared.progressManeger.isPresent()
-                        }
+                        Task { downloading = await DownloadProgressManeger.shared.progressManeger.isPresent() }
                     }
                     .store(in: &cancellables)
                 UploadProgressManeger.shared.subject
                     .sink { _ in
-                        Task {
-                            uploading = await UploadProgressManeger.shared.progressManeger.isPresent()
-                        }
+                        Task { uploading = await UploadProgressManeger.shared.progressManeger.isPresent() }
                     }
                     .store(in: &cancellables)
                 CloudFactory.shared.subject
                     .sink { _ in
                         Task {
-                            let s = await CloudFactory.shared.storageList.get()
-                            storagasList = await CloudFactory.shared.getShowList()
-                            storageImage = Dictionary(s.map({ ($0.key, CloudFactory.shared.getIcon(service: $0.value.getStorageType())) }).filter({ ($0.1 != nil) }).map({ ($0.0, $0.1!) }), uniquingKeysWith: { $1 })
                             await refreshReauthState()
                         }
                     }
                     .store(in: &cancellables)
-
-                let s = await CloudFactory.shared.storageList.get()
-                storagasList = await CloudFactory.shared.getShowList()
-                storageImage = Dictionary(s.map({ ($0.key, CloudFactory.shared.getIcon(service: $0.value.getStorageType())) }).filter({ ($0.1 != nil) }).map({ ($0.0, $0.1!) }), uniquingKeysWith: { $1 })
-
-                if !CloudFactory.shared.initialized {
-                    CloudFactory.shared.initiaize
-                        .sink { b in
-                            isLoading = false
-                        }
-                        .store(in: &cancellables)
-                    isLoading = true
-                }
+                await locations.refresh()
+                await refreshReauthState()
             }
         }
+        .sheet(isPresented: $showingHelp) {
+            TutorialUIView()
+        }
+        .modifier(LocationAlerts(locations: locations))
     }
 }
 

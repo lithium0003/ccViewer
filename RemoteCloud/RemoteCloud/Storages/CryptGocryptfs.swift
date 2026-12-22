@@ -497,6 +497,8 @@ public class CryptGocryptfs: ChildStorage {
                     "LongNames",
                     "Raw64"
                 ])
+            } else {
+                featureFlags.append("PlaintextNames")
             }
 
             let confDict: [String: Any] = [
@@ -604,18 +606,26 @@ public class CryptGocryptfs: ChildStorage {
         guard let conf = parseGocryptfsConf(confData: downloadedData) else {
             return
         }
-        guard let saltData = Data(base64Encoded: conf.ScryptObject.Salt) else {
+        let password = await getKeyChain(key: "\(storageName ?? "")_password") ?? ""
+        guard let keys = unlock(conf: conf, pass: password) else {
             return
         }
-        guard let encryptedKeyData = Data(base64Encoded: conf.EncryptedKey) else {
-            return
+        name_encryption = !conf.FeatureFlags.contains("PlaintextNames")
+        _ = await useKeys(keys)
+    }
+
+    /// The content and name keys of conf, or nil when pass does not open its master key.
+    func unlock(conf: GocryptfsConf, pass: String) -> (dataKey: [UInt8], nameKey: [UInt8])? {
+        guard let saltData = Data(base64Encoded: conf.ScryptObject.Salt) else {
+            return nil
+        }
+        guard let encryptedKeyData = Data(base64Encoded: conf.EncryptedKey), encryptedKeyData.count == 64 else {
+            return nil
         }
 
         let saltBytes = [UInt8](saltData)
         let encryptedKeyBytes = [UInt8](encryptedKeyData)
-
-        let password = await getKeyChain(key: "\(storageName ?? "")_password") ?? ""
-        let passwordBytes = [UInt8](password.data(using: .utf8) ?? Data())
+        let passwordBytes = [UInt8](pass.data(using: .utf8) ?? Data())
 
         let kekBytes = SCrypt.ComputeDerivedKey(
             key: passwordBytes,
@@ -645,34 +655,98 @@ public class CryptGocryptfs: ChildStorage {
             let masterKey = SymmetricKey(data: masterKeyData)
                 
             // for file contents
-            let dataKeyInfo = "AES-GCM file content encryption".data(using: .utf8)!
             let derivedDataKey = HKDF<SHA256>.deriveKey(inputKeyMaterial: masterKey, info: dataKeyInfo, outputByteCount: 32)
                     
             // for file name
             let nameKeyInfo = "EME filename encryption".data(using: .utf8)!
             let derivedNameKey = HKDF<SHA256>.deriveKey(inputKeyMaterial: masterKey, info: nameKeyInfo, outputByteCount: 32)
-                    
-            dataKey = [UInt8](derivedDataKey.withUnsafeBytes { Data($0) })
-            nameKey = [UInt8](derivedNameKey.withUnsafeBytes { Data($0) })
-                    
-            name_aes = AES_EME(key: nameKey)
-                    
-            if conf.FeatureFlags.contains("PlaintextNames") {
-                name_encryption = false
-            } else {
-                name_encryption = true
-            }
 
-            guard await setKeyChain(key: "\(storageName ?? "")_dataKey", value: Data(dataKey).base64EncodedString()) else {
-                return
-            }
-            guard await setKeyChain(key: "\(storageName ?? "")_nameKey", value: Data(nameKey).base64EncodedString()) else {
-                return
-            }
+            return ([UInt8](derivedDataKey.withUnsafeBytes { Data($0) }), [UInt8](derivedNameKey.withUnsafeBytes { Data($0) }))
         } catch {
             print(error)
-            return
+            return nil
         }
+    }
+
+    func useKeys(_ keys: (dataKey: [UInt8], nameKey: [UInt8])) async -> Bool {
+        dataKey = keys.dataKey
+        nameKey = keys.nameKey
+        name_aes = AES_EME(key: nameKey)
+        guard await setKeyChain(key: "\(storageName ?? "")_dataKey", value: Data(dataKey).base64EncodedString()) else {
+            return false
+        }
+        return await setKeyChain(key: "\(storageName ?? "")_nameKey", value: Data(nameKey).base64EncodedString())
+    }
+
+    public override func configureExisting(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        guard case let .gocryptfs(pass, filenameEncryption) = config else {
+            return try await super.configureExisting(backingStorage: backingStorage, backingFileId: backingFileId, config: config)
+        }
+        let items = try await readBackingFolder(storage: backingStorage, fileId: backingFileId)
+        if let error = missingVaultConfigError(format: .gocryptfs, entryNames: items.compactMap(\.name)) {
+            throw error
+        }
+        guard let bs = await CloudFactory.shared.storageList.get(backingStorage) as? RemoteStorageBase,
+              let confid = items.first(where: { $0.name == "gocryptfs.conf" })?.id,
+              let confData = try? await bs.read(fileId: confid) else {
+            throw EncryptedFolderValidationError.unreadableFolder(String(localized: "gocryptfs.conf could not be downloaded."))
+        }
+        guard let conf = parseGocryptfsConf(confData: confData) else {
+            throw EncryptedFolderValidationError.unreadableFolder(String(localized: "gocryptfs.conf is not a valid gocryptfs configuration."))
+        }
+        if let error = gocryptfsOptionsError(featureFlags: conf.FeatureFlags, filenameEncryption: filenameEncryption) {
+            throw error
+        }
+        guard let keys = unlock(conf: conf, pass: pass) else {
+            throw EncryptedFolderValidationError.invalidCredentials(format: EncryptedFolderFormat.gocryptfs.displayName)
+        }
+        await saveBacking(storage: backingStorage, fileId: backingFileId)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_password", value: pass)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_namecrypt", value: filenameEncryption ? "on" : "off")
+        name_encryption = filenameEncryption
+        _ = await useKeys(keys)
+    }
+
+    public override func createNew(backingStorage: String, backingFileId: String, config: EncryptedFolderConfig) async throws {
+        guard case let .gocryptfs(pass, filenameEncryption) = config else {
+            return try await super.createNew(backingStorage: backingStorage, backingFileId: backingFileId, config: config)
+        }
+        let items = try await readBackingFolder(storage: backingStorage, fileId: backingFileId)
+        if let error = nonEmptyVaultFolderError(format: .gocryptfs, entryNames: items.compactMap(\.name)) {
+            throw error
+        }
+        guard let bs = await CloudFactory.shared.storageList.get(backingStorage) as? RemoteStorageBase else {
+            throw EncryptedFolderValidationError.missingBackingLocation
+        }
+        name_encryption = filenameEncryption
+        guard let confData = await createGocryptfsConf(password: pass) else {
+            throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.gocryptfs.displayName)
+        }
+        let conftarget = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        let ivtarget = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: conftarget)
+            try? FileManager.default.removeItem(at: ivtarget)
+        }
+        do {
+            try confData.write(to: conftarget)
+            guard try await bs.upload(parentId: backingFileId, uploadname: "gocryptfs.conf", target: conftarget) != nil else {
+                throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.gocryptfs.displayName)
+            }
+            if filenameEncryption {
+                try generateDirIV().write(to: ivtarget)
+                guard try await bs.upload(parentId: backingFileId, uploadname: "gocryptfs.diriv", target: ivtarget) != nil else {
+                    throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.gocryptfs.displayName)
+                }
+            }
+        } catch let error as EncryptedFolderValidationError {
+            throw error
+        } catch {
+            throw EncryptedFolderValidationError.vaultCreationFailed(format: EncryptedFolderFormat.gocryptfs.displayName)
+        }
+        await saveBacking(storage: backingStorage, fileId: backingFileId)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_password", value: pass)
+        let _ = await setKeyChain(key: "\(storageName ?? "")_namecrypt", value: filenameEncryption ? "on" : "off")
     }
     
     override func listChildren(fileId: String, path: String) async {
