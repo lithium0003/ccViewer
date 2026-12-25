@@ -463,6 +463,17 @@ public class S3Storage: NetworkStorage, URLSessionDataDelegate {
         }
     }
     
+    // Storages layered on S3 (CryptRclone, Cryptomator, ...) read through here; without it the base returns nil (#56)
+    override func readFile(fileId: String, start: Int64? = nil, length: Int64? = nil) async throws -> Data? {
+        let s = start ?? 0
+        if let length {
+            guard length > 0 else { return Data() }
+            return await downloadChunk(fileId: fileId, range: s...(s + length - 1))
+        }
+        let headers = s > 0 ? ["Range": "bytes=\(s)-"] : [:]
+        return try await sendS3Request(method: "GET", path: fileId, additionalHeaders: headers)
+    }
+    
     public override func getRaw(fileId: String) async -> RemoteItem? {
         return await S3RemoteItem(storage: storageName ?? "", id: fileId)
     }
